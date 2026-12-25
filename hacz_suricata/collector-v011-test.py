@@ -1,9 +1,9 @@
 import runpy,tempfile,json,sqlite3
 from pathlib import Path
-r=runpy.run_path(str(Path(__file__).with_name("collector-runtime-v010.py")))
+r=runpy.run_path(str(Path(__file__).with_name("collector-runtime-v011.py")))
 with tempfile.TemporaryDirectory() as d:
  p=Path(d)/"eve.json"
- db=str(Path(d)/"test.sqlite")
+ db=str(Path(d)/"events"/"test.sqlite")
  def alert(n,s): return json.dumps({"event_type":"alert","timestamp":str(n),"alert":{"severity":s,"signature_id":n}})+"\n"
  def stats(n,k): return json.dumps({"event_type":"stats","stats":{"capture":{"kernel_packets":n,"kernel_drops":k}}})+"\n"
  p.write_text(alert(1,1)+stats(100,2))
@@ -20,4 +20,4 @@ with tempfile.TemporaryDirectory() as d:
  assert [s[k] for k in ("alerts_total","alerts_high","alerts_medium","alerts_low","alerts_other","packets_processed","packets_dropped")]==[4,1,1,1,1,160,4]
  r["publish"](Path(d)/"status.json",s)
  assert json.loads((Path(d)/"status.json").read_text())==s
- print("HACZ_V010_SELFTEST_PASSED")
+ print("HACZ_V011_SELFTEST_PASSED")
