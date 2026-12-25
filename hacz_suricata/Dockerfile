@@ -5,7 +5,7 @@ RUN apt-get update \
        suricata suricata-update ca-certificates python3-paho-mqtt \
     && rm -rf /var/lib/apt/lists/*
 
-COPY run-v011.sh /run.sh
+COPY run-v012.sh /run.sh
 RUN chmod +x /run.sh
 
 CMD ["/run.sh"]
@@ -49,3 +49,7 @@ COPY log-rotation-v011.py /log-rotation-v011.py
 COPY diagnostic-budget-v011.py /diagnostic-budget-v011.py
 
 COPY watchdog-v011.py /watchdog-v011.py
+
+COPY rule-sources-v012.py /rule-sources-v012.py
+COPY update-rules-v012.sh /update-rules-v012.sh
+RUN chmod +x /update-rules-v012.sh

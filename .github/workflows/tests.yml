@@ -25,6 +25,8 @@ jobs:
           python3 collector-v011-test.py
       - name: Extended regression tests
         run: python3 regression-v011-test.py
+      - name: Rule source configuration tests
+        run: python3 rule-sources-v012-test.py
       - name: Build add-on image
         run: docker build -t hacz-suricata:ci .
       - name: Offline Suricata detection test
