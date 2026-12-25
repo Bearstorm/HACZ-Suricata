@@ -1,21 +1,17 @@
-MIT License
+HACZ Free Use License 1.0
 
-Copyright (c) 2026 Bearstorm
+Copyright (c) 2026 Bearstorm. All rights reserved except as expressly granted below.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Scope. This license applies to original HACZ material first released under this license, to the extent Bearstorm holds the relevant rights. It does not revoke or restrict rights previously granted under the MIT License, nor replace third-party licenses. Earlier MIT-licensed material remains available under its original terms; see LICENSE-MIT and repository history.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. Free personal use. You may download, install, run, update, inspect, and make reasonable local backup copies of the covered material for your own private, non-commercial use. You may modify it locally for that purpose. Keep copyright and license notices intact.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. Other uses. Except as permitted by applicable law, prior written permission from Bearstorm is required to redistribute covered material or modifications, incorporate it into another distributed project, sublicense it, sell it, or use it for commercial purposes. These restrictions do not limit rights granted by GitHub's applicable terms to view or fork a public repository within GitHub, or rights under other applicable licenses.
+
+4. Third-party components. Suricata, suricata-update, rule feeds, dependencies, and other third-party material remain subject to their own licenses. No subscription or right to redistribute commercial rule feeds is granted by this license.
+
+5. Permission requests. Contact Bearstorm through the HACZ-Suricata repository. Do not include passwords, subscription keys, or other confidential information in public issues.
+
+6. Disclaimer. To the maximum extent permitted by applicable law, the covered material is provided "AS IS", without warranties of any kind. The author is not liable for damages arising from its use, except where liability cannot lawfully be excluded.
+
+This is a source-available license, not an OSI-approved open-source license.
