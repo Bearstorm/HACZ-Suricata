@@ -8,7 +8,16 @@ startup: application
 boot: manual
 init: false
 host_network: false
-options: {}
-schema: {}
+options:
+  rule_feed: et/open
+  additional_sources: []
+  update_interval_hours: 24
+  et_pro_key: ""
+schema:
+  rule_feed: list(et/open|et/pro)
+  additional_sources:
+    - list(oisf/trafficid|abuse.ch/sslbl-blacklist|abuse.ch/feodotracker)
+  update_interval_hours: int(6,24)
+  et_pro_key: password?
 services:
   - mqtt:need
