@@ -53,3 +53,6 @@ jobs:
                   subprocess.run(["suricata","-T","-c","/etc/suricata/suricata.yaml","-S",str(rules),"-l",str(out)],check=True)
                   print("HACZ FREE FEED INTEGRATION PASSED", sources, flush=True)
           '
+      - name: Missing license and offline update rollback
+        run: |
+          docker run --rm --network none --entrypoint /bin/sh -v "$PWD/update-rollback-v012-test.sh:/tmp/rollback-test.sh:ro" hacz-suricata:ci /tmp/rollback-test.sh
