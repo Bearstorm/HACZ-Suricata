@@ -8,6 +8,7 @@ import paho.mqtt.client as mqtt
 from event_status import event_status
 
 BASE = "hacz/suricata"
+health = runpy.run_path("/storage-health-v011.py")
 
 class UnixHTTP(http.client.HTTPConnection):
     def connect(self):
@@ -125,6 +126,7 @@ while True:
         with open("/data/status/status.json") as f:
             status = json.load(f)
         status.update(event_status())
+        status.update(health["database_check"]("/data/events/events.sqlite"))
         status.update(runpy.run_path("/storage-guard-v011.py")["storage_status"]("/data"))
 
         with open("/data/rules/suricata.rules") as f:
@@ -151,13 +153,13 @@ while True:
             "online", qos=1, retain=True
         )
 
+        if os.environ.get("HACZ_HEARTBEAT"):
+            with open(os.environ["HACZ_HEARTBEAT"],"w") as heartbeat:
+                heartbeat.write("alive")
         print("HACZ MQTT STATUS PUBLISHED", flush=True)
 
     except Exception as error:
         print("HACZ MQTT STATUS ERROR:",
               type(error).__name__, flush=True)
 
-    if os.environ.get("HACZ_HEARTBEAT"):
-        with open(os.environ["HACZ_HEARTBEAT"],"w") as heartbeat:
-            heartbeat.write("alive")
     time.sleep(60)

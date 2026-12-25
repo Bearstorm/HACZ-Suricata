@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-echo "HACZ Suricata IDS 0.11.0"
+echo "HACZ Suricata IDS 0.11.1"
 suricata -V
 
 mkdir -p /data/rules /data/logs /data/update

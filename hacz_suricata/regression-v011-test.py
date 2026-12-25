@@ -55,3 +55,9 @@ for rc,ack,exc in [(0,False,TimeoutError),(4,False,RuntimeError)]:
 info.rc=0; info.is_published.return_value=True
 assert publish("test","payload",qos=1) is info
 print("HACZ_EXTENDED_REGRESSION_PASSED")
+
+# Verify heartbeat is written only after acknowledged status and availability.
+loop=next(n for n in tree.body if isinstance(n,ast.While))
+assert not any(isinstance(n,ast.If) for n in loop.body), "unconditional heartbeat"
+try_node=next(n for n in loop.body if isinstance(n,ast.Try))
+assert any(isinstance(n,ast.If) and "HACZ_HEARTBEAT" in ast.unparse(n.test) for n in try_node.body)
