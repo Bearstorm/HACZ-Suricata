@@ -3,19 +3,27 @@ import json
 import os
 import sqlite3
 
+def prepare(db, database_limit):
+    db.execute("PRAGMA journal_mode=WAL")
+    page_size=db.execute("PRAGMA page_size").fetchone()[0]
+    page_cap=database_limit//(3*page_size)
+    if db.execute("PRAGMA page_count").fetchone()[0]>page_cap:
+        raise sqlite3.OperationalError("HACZ database reserve exhausted")
+    db.execute(f"PRAGMA max_page_count={page_cap}")
+    db.execute("PRAGMA wal_autocheckpoint=128")
+    db.execute("CREATE TABLE IF NOT EXISTS alerts (event_id TEXT PRIMARY KEY,timestamp TEXT,severity INTEGER,signature TEXT,signature_id INTEGER,source_ip TEXT,destination_ip TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS offsets (device INTEGER,inode INTEGER,pos INTEGER,anchor TEXT,PRIMARY KEY(device,inode))")
+    db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY,value INTEGER NOT NULL)")
+
+def initialize(database, database_limit=2*1024**3):
+    os.makedirs(os.path.dirname(database) or ".", exist_ok=True)
+    with sqlite3.connect(database, timeout=30) as db:
+        prepare(db, database_limit)
+
 def collect(source, database, can_write=lambda: True, database_limit=2*1024**3):
     os.makedirs(os.path.dirname(database) or ".", exist_ok=True)
     with sqlite3.connect(database, timeout=30) as db:
-        db.execute("PRAGMA journal_mode=WAL")
-        page_size=db.execute("PRAGMA page_size").fetchone()[0]
-        page_cap=database_limit//(3*page_size)
-        if db.execute("PRAGMA page_count").fetchone()[0]>page_cap:
-            raise sqlite3.OperationalError("HACZ database reserve exhausted")
-        db.execute(f"PRAGMA max_page_count={page_cap}")
-        db.execute("PRAGMA wal_autocheckpoint=128")
-        db.execute("CREATE TABLE IF NOT EXISTS alerts (event_id TEXT PRIMARY KEY,timestamp TEXT,severity INTEGER,signature TEXT,signature_id INTEGER,source_ip TEXT,destination_ip TEXT)")
-        db.execute("CREATE TABLE IF NOT EXISTS offsets (device INTEGER,inode INTEGER,pos INTEGER,anchor TEXT,PRIMARY KEY(device,inode))")
-        db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY,value INTEGER NOT NULL)")
+        prepare(db, database_limit)
         with open(source,"rb") as f:
             s=os.fstat(f.fileno())
             key=(s.st_dev,s.st_ino)

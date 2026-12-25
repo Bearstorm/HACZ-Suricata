@@ -1,6 +1,8 @@
 import runpy, sqlite3, json, os, sys, time
 from pathlib import Path
-collect=runpy.run_path(str(Path(__file__).with_name("incremental-collector-v011.py")))["collect"]
+collector=runpy.run_path(str(Path(__file__).with_name("incremental-collector-v011.py")))
+collect=collector["collect"]
+initialize=collector["initialize"]
 
 storage_status=runpy.run_path(str(Path(__file__).with_name("storage-guard-v011.py")))["storage_status"]
 
@@ -35,14 +37,20 @@ def publish(path,status):
         os.fsync(f.fileno())
     os.replace(tmp,path)
 
+def cycle(directory, database, status_path):
+    if not Path(database).is_file():
+        if not storage_status(Path(database).parent.parent)["collector_ok"]:
+            return False
+        initialize(database)
+    scan(directory,database)
+    publish(status_path,summary(database))
+    return True
+
 def main():
     directory=Path("/data/logs")
     database="/data/events/events.sqlite"
     while True:
-        if any(p.is_file() and p.stat().st_size>0 for p in directory.glob("eve.json*")):
-            scan(directory,database)
-            if Path(database).is_file():
-                publish("/data/events/status.json",summary(database))
+        cycle(directory,database,"/data/events/status.json")
         if os.environ.get("HACZ_HEARTBEAT"):
             with open(os.environ["HACZ_HEARTBEAT"],"w") as heartbeat:
                 heartbeat.write("alive")

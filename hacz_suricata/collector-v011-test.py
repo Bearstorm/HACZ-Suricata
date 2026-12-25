@@ -6,6 +6,11 @@ with tempfile.TemporaryDirectory() as d:
  db=str(Path(d)/"events"/"test.sqlite")
  def alert(n,s): return json.dumps({"event_type":"alert","timestamp":str(n),"alert":{"severity":s,"signature_id":n}})+"\n"
  def stats(n,k): return json.dumps({"event_type":"stats","stats":{"capture":{"kernel_packets":n,"kernel_drops":k}}})+"\n"
+ status=Path(d)/"events"/"status.json"
+ assert r["cycle"](d,db,status)
+ empty=json.loads(status.read_text())
+ assert empty["alerts_total"]==0 and empty["last_alert"] is None
+ assert sqlite3.connect(db).execute("PRAGMA quick_check").fetchone()==("ok",)
  p.write_text(alert(1,1)+stats(100,2))
  r["scan"](d,db)
  p.rename(Path(d)/"eve.json.1")
