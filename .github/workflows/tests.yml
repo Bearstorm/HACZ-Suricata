@@ -23,5 +23,15 @@ jobs:
         run: |
           python3 collector-v010-test.py
           python3 collector-v011-test.py
+      - name: Extended regression tests
+        run: python3 regression-v011-test.py
       - name: Build add-on image
         run: docker build -t hacz-suricata:ci .
+      - name: Offline Suricata detection test
+        run: |
+          docker run --rm --network none --entrypoint /bin/sh hacz-suricata:ci -ec '
+            mkdir -p /tmp/selftest
+            python3 /selftest.py
+            suricata -c /etc/suricata/suricata.yaml -r /tmp/hacz-test.pcap -S /selftest.rules -l /tmp/selftest
+            grep -q "HACZ IDS SELFTEST" /tmp/selftest/eve.json
+          '
