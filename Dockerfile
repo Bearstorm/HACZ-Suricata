@@ -1,0 +1,51 @@
+FROM debian:trixie-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       suricata suricata-update ca-certificates python3-paho-mqtt \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY run-v011.sh /run.sh
+RUN chmod +x /run.sh
+
+CMD ["/run.sh"]
+
+COPY selftest.py /selftest.py
+COPY selftest.rules /selftest.rules
+
+COPY update-rules.sh /update-rules.sh
+RUN chmod +x /update-rules.sh
+
+COPY maintenance.sh /maintenance.sh
+RUN chmod +x /maintenance.sh
+
+COPY mqtt-status-v011.py /mqtt-status.py
+
+COPY watchdog.sh /watchdog.sh
+RUN chmod +x /watchdog.sh
+
+COPY event-status.py /event_status.py
+
+COPY event-collector.py /event-collector.py
+COPY collector-test.sh /collector-test.sh
+RUN chmod +x /collector-test.sh
+
+COPY incremental-collector-v010.py /incremental-collector-v010.py
+COPY collector-runtime-v010.py /collector-runtime-v010.py
+COPY collector-v010-test.py /collector-v010-test.py
+
+COPY storage-guard-v011.py /storage-guard-v011.py
+COPY storage-health-v011.py /storage-health-v011.py
+COPY storage-limits-v011.py /storage-limits-v011.py
+COPY collector-runtime-v011.py /collector-runtime-v011.py
+COPY incremental-collector-v011.py /incremental-collector-v011.py
+COPY collector-v011-test.py /collector-v011-test.py
+COPY maintenance-v011.sh /maintenance-v011.sh
+COPY update-rules-v011.sh /update-rules-v011.sh
+RUN chmod +x /maintenance-v011.sh /update-rules-v011.sh
+
+COPY log-rotation-v011.py /log-rotation-v011.py
+
+COPY diagnostic-budget-v011.py /diagnostic-budget-v011.py
+
+COPY watchdog-v011.py /watchdog-v011.py

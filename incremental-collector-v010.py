@@ -1,0 +1,57 @@
+import hashlib
+import json
+import os
+import sqlite3
+
+def collect(source, database):
+    os.makedirs(os.path.dirname(database) or ".", exist_ok=True)
+    with sqlite3.connect(database, timeout=30) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE IF NOT EXISTS alerts (event_id TEXT PRIMARY KEY,timestamp TEXT,severity INTEGER,signature TEXT,signature_id INTEGER,source_ip TEXT,destination_ip TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS offsets (device INTEGER,inode INTEGER,pos INTEGER,anchor TEXT,PRIMARY KEY(device,inode))")
+        db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY,value INTEGER NOT NULL)")
+        with open(source,"rb") as f:
+            s=os.fstat(f.fileno())
+            key=(s.st_dev,s.st_ino)
+            row=db.execute("SELECT pos,anchor FROM offsets WHERE device=? AND inode=?",key).fetchone()
+            def anchor(pos):
+                f.seek(max(0,pos-256))
+                return hashlib.sha256(f.read(min(pos,256))).hexdigest()
+            pos=row[0] if row and row[0]<=s.st_size and anchor(row[0])==row[1] else 0
+            f.seek(pos)
+            for _ in range(10000):
+                line=f.readline()
+                if not line.endswith(b"\n"):
+                    break
+                pos=f.tell()
+                try:
+                    event=json.loads(line)
+                    if not isinstance(event,dict):
+                        raise ValueError("not object")
+                    if event.get("event_type")=="stats":
+                        stats=event.get("stats")
+                        capture=stats.get("capture") if isinstance(stats,dict) else None
+                        if not isinstance(capture,dict):
+                            capture={}
+                        for field in ("kernel_packets","kernel_drops"):
+                            value=capture.get(field)
+                            if type(value) is not int or value<0:
+                                continue
+                            name="stats_"+field
+                            old=db.execute("SELECT value FROM counters WHERE name=?",(name+"_last",)).fetchone()
+                            delta=value if old is None or value<old[0] else value-old[0]
+                            db.execute("INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=value+excluded.value",(name,delta))
+                            db.execute("INSERT OR REPLACE INTO counters VALUES (?,?)",(name+"_last",value))
+                    if event.get("event_type")=="alert":
+                        a=event.get("alert")
+                        if not isinstance(a,dict):
+                            raise ValueError("invalid alert")
+                        values=(event.get("timestamp"),a.get("severity"),a.get("signature"),a.get("signature_id"),event.get("src_ip"),event.get("dest_ip"))
+                        if any(not isinstance(v,(str,int,float,type(None))) for v in values):
+                            raise ValueError("invalid field")
+                        eid=hashlib.sha256(json.dumps(event,sort_keys=True).encode()).hexdigest()
+                        db.execute("INSERT OR IGNORE INTO alerts VALUES (?,?,?,?,?,?,?)",(eid,*values))
+                except (ValueError,UnicodeError):
+                    db.execute("INSERT INTO counters VALUES ('malformed',1) ON CONFLICT(name) DO UPDATE SET value=value+1")
+            db.execute("INSERT OR REPLACE INTO offsets VALUES (?,?,?,?)",(*key,pos,anchor(pos)))
+        return db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
