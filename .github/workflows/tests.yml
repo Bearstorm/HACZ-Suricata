@@ -37,3 +37,19 @@ jobs:
             suricata -c /etc/suricata/suricata.yaml -r /tmp/hacz-test.pcap -S /selftest.rules -l /tmp/selftest
             grep -q "HACZ IDS SELFTEST" /tmp/selftest/eve.json
           '
+      - name: Real free rule feed integration
+        run: |
+          docker run --rm --entrypoint python3 hacz-suricata:ci -c '
+          import runpy, tempfile, subprocess
+          from pathlib import Path
+          m=runpy.run_path("/rule-sources-v012.py")
+          with tempfile.TemporaryDirectory() as d:
+              root=Path(d)
+              for i, sources in enumerate([["et/open"], ["et/open", "oisf/trafficid", "abuse.ch/sslbl-blacklist", "abuse.ch/feodotracker"]]):
+                  out=root/str(i); out.mkdir()
+                  m["download"](sources, "", out, root)
+                  rules=out/"suricata.rules"
+                  assert rules.stat().st_size>10000
+                  subprocess.run(["suricata","-T","-c","/etc/suricata/suricata.yaml","-S",str(rules),"-l",str(out)],check=True)
+                  print("HACZ FREE FEED INTEGRATION PASSED", sources, flush=True)
+          '
