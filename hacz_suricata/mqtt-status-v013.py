@@ -110,6 +110,10 @@ for key, name in sensors.items():
 
     if key in ("log_bytes","database_bytes","free_bytes","rule_bytes"):
         config.update(unit_of_measurement="B",device_class="data_size",state_class="measurement")
+    if key in ("download_diagnostics_seconds", "update_child_cpu_seconds"):
+        config.update(unit_of_measurement="s", device_class="duration", state_class="measurement")
+    if key == "update_child_peak_rss_kib":
+        config.update(unit_of_measurement="KiB", device_class="data_size", state_class="measurement")
     publish_checked(
         "homeassistant/sensor/hacz_suricata/" +
         key + "/config",
