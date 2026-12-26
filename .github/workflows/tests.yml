@@ -126,8 +126,29 @@ jobs:
           exit 1
       - name: Clean startup without rule provider
         run: |
-          docker run -d --name hacz-offline-start --network none hacz-suricata:ci
-          trap 'docker logs hacz-offline-start 2>&1 || true; docker rm -f hacz-offline-start >/dev/null 2>&1 || true' EXIT
+          mkdir -p "$RUNNER_TEMP/hacz-supervisor"
+          cat > "$RUNNER_TEMP/hacz-supervisor/mock.py" <<'PY'
+          import http.server, socketserver, os
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if self.path != "/addons/self/info" or self.headers.get("Authorization") != "Bearer ci-test":
+                      self.send_error(403)
+                      return
+                  self.send_response(200)
+                  self.end_headers()
+                  self.wfile.write(b'{"data":{"ingress_port":62099}}')
+          with socketserver.UnixStreamServer("/mock/supervisor.sock", Handler) as server:
+              server.serve_forever()
+          PY
+          docker run -d --name hacz-supervisor-mock --network none -v "$RUNNER_TEMP/hacz-supervisor:/mock" --entrypoint python3 hacz-suricata:ci /mock/mock.py
+          trap 'docker rm -f hacz-supervisor-mock hacz-offline-start >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 10); do
+            test ! -S "$RUNNER_TEMP/hacz-supervisor/supervisor.sock" || break
+            sleep 1
+          done
+          test -S "$RUNNER_TEMP/hacz-supervisor/supervisor.sock"
+          docker run -d --name hacz-offline-start --network none -e SUPERVISOR_TOKEN=ci-test -v "$RUNNER_TEMP/hacz-supervisor:/run/supervisor/api" hacz-suricata:ci
+          trap 'docker logs hacz-offline-start 2>&1 || true; docker rm -f hacz-offline-start hacz-supervisor-mock >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 30); do
             test "$(docker inspect -f '{{.State.Running}}' hacz-offline-start)" = true
             if docker exec hacz-offline-start python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",62099),2); s.close()' && docker logs hacz-offline-start 2>&1 | grep -q 'HACZ RULE UPDATE FAILED'; then
