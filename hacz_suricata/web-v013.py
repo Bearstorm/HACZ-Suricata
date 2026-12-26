@@ -13,6 +13,7 @@ HERE = Path(__file__).parent
 preflight = runpy.run_path(str(HERE / "live-preflight-v013.py"))
 Selection = runpy.run_path(str(HERE / "interface-selection-v013.py"))["Selection"]
 TOKEN = secrets.token_urlsafe(32)
+resolve_language = runpy.run_path(str(HERE / "language-v013.py"))["resolve"]
 
 def load(path):
     try:
@@ -21,15 +22,16 @@ def load(path):
     except (OSError, ValueError):
         return {}
 
-def settings():
+def settings(accept_language=""):
     opts = load(ROOT / "options.json")
-    lang = Selection(ROOT / "status/language", opts.get("language", "en")).read()
-    opts["language"] = lang if lang in ("en", "sk") else "en"
+    lang = Selection(ROOT / "status/language", opts.get("language", "auto")).read()
+    opts["language_preference"] = lang if lang in ("auto", "en", "sk") else "auto"
+    opts["language"] = resolve_language(opts["language_preference"], accept_language)
     sel = Selection(ROOT / "status/interface-selection", opts.get("capture_interface", "auto"))
     return opts, sel
 
-def page():
-    opts, sel = settings()
+def page(accept_language=""):
+    opts, sel = settings(accept_language)
     sk = opts["language"] == "sk"
     def t(en, slovak):
         return slovak if sk else en
@@ -56,7 +58,7 @@ def page():
     return ('<!doctype html><html lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>HACZ Suricata</title><style>body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:#243447;background:#f4f6f8}section{background:white;padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button{font:inherit;padding:9px;max-width:100%}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd}td{overflow-wrap:anywhere}</style>'
             '<h1>HACZ Suricata IDS</h1><section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
-            '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="en"'+(" selected" if not sk else "")+'>English</option><option value="sk"'+(" selected" if sk else "")+'>Slovenčina</option></select>'
+            '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
             '<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section></html>')
 
@@ -78,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403,"Forbidden")
         if self.path != "/":
             return self.send(404,"Not found")
-        self.send(200,page())
+        self.send(200,page(self.headers.get("Accept-Language","")))
     def do_POST(self):
         if not self.allowed():
             return self.send(403,"Forbidden")
@@ -95,11 +97,11 @@ class Handler(BaseHTTPRequestHandler):
             lang = form.get("language",[""])[0]
             card = form.get("interface",[""])[0]
             cards = preflight["check"](opts)["interfaces"]
-            if lang not in ("en","sk") or (card not in sel.choices(cards) and card != sel.read()):
+            if lang not in ("auto","en","sk") or (card not in sel.choices(cards) and card != sel.read()):
                 return self.send(400,"Invalid selection")
             if card != sel.read() and not sel.save(card,cards):
                 return self.send(400,"Invalid interface")
-            Selection(ROOT / "status/language","en").save(lang,["en","sk"])
+            Selection(ROOT / "status/language","auto").save(lang,["en","sk"])
             self.send_response(303)
             self.send_header("Location","./")
             self.end_headers()
