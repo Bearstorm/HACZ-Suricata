@@ -1,0 +1,22 @@
+configuration:
+  language:
+    name: "Language"
+    description: "English (en) or Slovak (sk). Restart the app after changing."
+  capture_interface:
+    name: "Network interface"
+    description: "Auto selects the only visible physical card. With several cards enter one of the detected names."
+  live_capture:
+    name: "Live monitoring"
+    description: "Reserved for future passive capture. Currently diagnostic only."
+  rule_feed:
+    name: "Primary rule source"
+    description: "Choose ET Open or ET Pro."
+  additional_sources:
+    name: "Additional rule sources"
+    description: "Select optional free sources."
+  update_interval_hours:
+    name: "Update interval"
+    description: "Hours between successful updates."
+  et_pro_key:
+    name: "ET Pro subscription key"
+    description: "Required only for ET Pro. Keep private."
