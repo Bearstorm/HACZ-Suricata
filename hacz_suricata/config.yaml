@@ -8,6 +8,10 @@ startup: application
 boot: manual
 init: false
 host_network: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:shield-search
+panel_title: HACZ Suricata
 options:
   language: en
   capture_interface: auto
@@ -26,4 +30,4 @@ schema:
   update_interval_hours: int(6,24)
   et_pro_key: password?
 services:
-  - mqtt:need
+  - mqtt:want
