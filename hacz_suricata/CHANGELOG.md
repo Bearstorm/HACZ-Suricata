@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.1
+- Start diagnostic services before fetching rules on clean installations.
+- Retry failed downloads without exiting the app.
+- Report sanitized download stage and error category.
+- Require successful offline selftest before live capture.
+
 ## 0.13.0
 - Added passive live AF_PACKET capture with explicit opt-in, physical interface discovery and persistent selection.
 - Added link and storage guards, capture process supervision and fresh status reporting.
