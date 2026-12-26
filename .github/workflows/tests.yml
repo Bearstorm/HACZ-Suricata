@@ -100,3 +100,27 @@ jobs:
       - name: Version 0.13 update rollback
         run: |
           docker run --rm --network none --entrypoint /bin/sh -v "$PWD/update-rollback-v013-test.sh:/tmp/rollback-test.sh:ro" hacz-suricata:ci /tmp/rollback-test.sh
+      - name: Live AF_PACKET detection on isolated veth
+        run: |
+          sudo ip netns add hacz-ci
+          trap 'sudo ip link del haczcap0 2>/dev/null || true; sudo ip netns del hacz-ci 2>/dev/null || true' EXIT
+          sudo ip link add haczcap0 type veth peer name haczpeer0
+          sudo ip link set haczpeer0 netns hacz-ci
+          sudo ip addr add 192.0.2.1/30 dev haczcap0
+          sudo ip link set haczcap0 up
+          sudo ip netns exec hacz-ci ip addr add 192.0.2.2/30 dev haczpeer0
+          sudo ip netns exec hacz-ci ip link set haczpeer0 up
+          mkdir -p "$RUNNER_TEMP/hacz-live"
+          chmod 777 "$RUNNER_TEMP/hacz-live"
+          echo 'alert icmp any any -> any any (msg:"HACZ LIVE CI"; itype:8; sid:9900001; rev:1;)' > "$RUNNER_TEMP/hacz-live/test.rules"
+          docker run -d --name hacz-live-ci --network host --cap-add NET_ADMIN --cap-add NET_RAW -v "$RUNNER_TEMP/hacz-live:/test" --entrypoint suricata hacz-suricata:ci -c /etc/suricata/suricata.yaml -S /test/test.rules -l /test --af-packet=haczcap0 --set af-packet.0.copy-mode=none
+          trap 'docker logs hacz-live-ci 2>&1 || true; docker rm -f hacz-live-ci >/dev/null 2>&1 || true; sudo ip link del haczcap0 2>/dev/null || true; sudo ip netns del hacz-ci 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            sudo ip netns exec hacz-ci ping -c 1 -W 1 192.0.2.1 || true
+            if grep -q 'HACZ LIVE CI' "$RUNNER_TEMP/hacz-live/eve.json" 2>/dev/null; then
+              echo HACZ_LIVE_CAPTURE_TEST_PASSED
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
