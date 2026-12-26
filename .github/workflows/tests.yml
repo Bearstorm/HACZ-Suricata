@@ -41,8 +41,13 @@ jobs:
         run: python3 language-v013-test.py
       - name: Web feed settings tests
         run: python3 feed-settings-v013-test.py
+      - name: Ingress HTTP tests without MQTT
+        run: python3 web-v013-test.py
       - name: Build add-on image
         run: docker build -t hacz-suricata:ci .
+      - name: Packaged web without MQTT or external network
+        run: |
+          docker run --rm --network none --entrypoint python3 -v "$PWD/web-v013-test.py:/web-v013-test.py:ro" hacz-suricata:ci /web-v013-test.py
       - name: Offline Suricata detection test
         run: |
           docker run --rm --network none --entrypoint /bin/sh hacz-suricata:ci -ec '
