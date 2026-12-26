@@ -34,13 +34,8 @@ import runpy,sys,yaml
 from pathlib import Path
 p=Path(sys.argv[1])
 base=yaml.safe_load(Path('/etc/suricata/suricata.yaml').read_text())
-candidate=yaml.safe_load(runpy.run_path('hacz_suricata/ips-inline-config.py')['render']('ips0','ips1'))
-base.update(candidate)
-base['default-log-dir']=str(p)
-base['default-rule-path']=str(p)
-base['rule-files']=['test.rules']
-base['unix-command']={'enabled':True,'filename':str(p/'command.sock')}
-(p/'config.yaml').write_text(yaml.safe_dump(base, version=(1,1), explicit_start=True))
+build=runpy.run_path('hacz_suricata/ips-full-config.py')['build']
+(p/'config.yaml').write_text(build(base,'ips0','ips1',p))
 (p/'test.rules').write_text('drop icmp any any -> any any (msg:"HACZ LAB DROP"; itype:8; sid:990001; rev:1;)\n')
 PY
 ip netns exec haczips suricata -T -c "$tmp/config.yaml" -S "$tmp/test.rules" -l "$tmp"
