@@ -1,5 +1,5 @@
-#!/bin/bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 tmp=$(mktemp -d)
 pid=""
 cleanup() {
@@ -18,7 +18,8 @@ ip link set ips1 netns haczips
 ip -n haczleft addr add 198.18.0.1/24 dev left0
 ip -n haczright addr add 198.18.0.2/24 dev right0
 for pair in 'haczleft left0' 'haczright right0' 'haczips ips0' 'haczips ips1'; do
-  read -r ns dev <<< "$pair"
+  ns=${pair%% *}
+  dev=${pair#* }
   ip -n "$ns" link set "$dev" up
   ip netns exec "$ns" ethtool -K "$dev" gro off gso off tso off
 done
@@ -31,7 +32,7 @@ candidate=yaml.safe_load(runpy.run_path('hacz_suricata/ips-inline-config.py')['r
 base.update(candidate)
 base['default-log-dir']=str(p)
 base['unix-command']={'enabled':False}
-(p/'config.yaml').write_text(yaml.safe_dump(base))
+(p/'config.yaml').write_text(yaml.safe_dump(base, version=(1,1), explicit_start=True))
 (p/'test.rules').write_text('drop icmp any any -> any any (msg:"HACZ LAB DROP"; itype:8; sid:990001; rev:1;)\n')
 PY
 ip netns exec haczips suricata -T -c "$tmp/config.yaml" -S "$tmp/test.rules" -l "$tmp"
