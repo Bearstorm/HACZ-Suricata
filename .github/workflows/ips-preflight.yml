@@ -15,6 +15,7 @@ jobs:
       - run: python3 hacz_suricata/ips-inventory-test.py
       - run: python3 hacz_suricata/ips-emergency-test.py
       - run: python3 hacz_suricata/ips-runtime-test.py
+      - run: python3 hacz_suricata/ips-launch-plan-test.py
   inline-lab:
     runs-on: ubuntu-latest
     steps:
