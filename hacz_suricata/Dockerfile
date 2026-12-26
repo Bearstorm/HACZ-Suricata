@@ -64,3 +64,6 @@ RUN chmod +x /maintenance-v013.sh /update-rules-v013.sh
 COPY live-preflight-v013.py /live-preflight-v013.py
 
 COPY interface-selection-v013.py /interface-selection-v013.py
+
+COPY web-v013.py /web-v013.py
+COPY mqtt-optional-v013.py /mqtt-optional-v013.py
