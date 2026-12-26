@@ -43,8 +43,18 @@ kill -0 "$pid"
 # ARP must pass while ICMP echo requests are dropped.
 ip netns exec haczleft arping -c 2 -w 4 -I left0 198.18.0.2
 if ip netns exec haczleft ping -c 2 -W 1 198.18.0.2; then echo 'Unexpected ICMP forwarding'; exit 1; fi
+# Verify normal UDP traffic also crosses the inline pair.
+ip netns exec haczright python3 -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("198.18.0.2",19001)); s.settimeout(8); data,addr=s.recvfrom(1024); assert data==b"HACZ benign"; s.sendto(data,addr)' &
+receiver=$!
+sleep 1
+ip netns exec haczleft python3 -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(5); s.sendto(b"HACZ benign",("198.18.0.2",19001)); assert s.recvfrom(1024)[0]==b"HACZ benign"'
+wait "$receiver"
 sleep 3
 kill -INT "$pid"
 wait "$pid"
 pid=""
-grep -q 'HACZ LAB DROP' "$tmp/eve.json"
+python3 - "$tmp/eve.json" <<'PY'
+import json,sys
+events=[json.loads(line) for line in open(sys.argv[1])]
+assert any(e.get("event_type")=="alert" and e.get("alert",{}).get("signature_id")==990001 and e["alert"].get("action")=="blocked" for e in events), "No explicit blocked verdict"
+PY
