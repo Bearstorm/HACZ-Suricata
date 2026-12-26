@@ -24,6 +24,6 @@ with tempfile.TemporaryDirectory() as d:
     assert check({}, root)["reason"] == "selection_required"
     assert check({"capture_interface": "eno3", "live_capture": True}, root)["reason"] == "no_carrier"
     assert check({"capture_interface": "missing"}, root)["reason"] == "invalid_interface"
-    assert check({"capture_interface": "enp2s0", "live_capture": True}, root)["reason"] == "capture_not_implemented"
-    assert not check({"capture_interface": "enp2s0", "live_capture": True}, root)["ready"]
+    assert check({"capture_interface": "enp2s0", "live_capture": True}, root)["reason"] == "ready"
+    assert check({"capture_interface": "enp2s0", "live_capture": True}, root)["ready"]
 print("HACZ_NETWORK_PREFLIGHT_TEST_PASSED")
