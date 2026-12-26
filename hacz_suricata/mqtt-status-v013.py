@@ -130,6 +130,9 @@ if options.get("language", "en") != "sk":
 
 selection_module = runpy.run_path("/interface-selection-v013.py")
 selection = selection_module["Selection"]("/data/status/interface-selection", options.get("capture_interface", "auto"))
+language_selection = selection_module["Selection"]("/data/status/language", options.get("language", "en"))
+options["language"] = language_selection.read()
+sensors = {key: english_names[key] for key in sensors} if options["language"] != "sk" else sensors
 select_config_topic = "homeassistant/select/hacz_suricata/network_interface/config"
 select_state_topic = BASE + "/interface/state"
 last_choices = None
