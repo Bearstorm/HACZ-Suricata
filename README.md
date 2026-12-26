@@ -2,7 +2,13 @@
 
 Passive network intrusion detection for Home Assistant OS (amd64). HACZ Suricata observes traffic on a selected physical Ethernet interface, applies Suricata detection rules, stores security alerts locally and exposes status through Home Assistant Ingress and optional MQTT.
 
-## Version 0.13.0
+## Version 0.14.0
+
+- Passive TPACKET_V3 capture; real-world loss improvement must be measured after deployment.
+- Recent capture counters, loss ratio, packet rate and decoded Mbit/s; missing or stale data is not shown as zero.
+- Last 50 collected alerts from local SQLite, including severity, signature and IP addresses.
+- Dynamic Supervisor Ingress port and persistent browser/light/dark appearance.
+
 
 - Live AF_PACKET IDS capture, disabled by default; explicitly enable capture in the app configuration and select a physical interface in the web UI.
 - Automatic interface discovery, persistent selection, link checks and guarded process restart.
@@ -13,7 +19,7 @@ Passive network intrusion detection for Home Assistant OS (amd64). HACZ Suricata
 
 A single network card normally sees only traffic delivered to that host and broadcast/multicast traffic. For broader visibility, use an appropriately configured mirror/SPAN port. This app does not configure the switch, forward packets, act as an inline IPS, or actively block traffic. It requires host networking and NET_ADMIN/NET_RAW capabilities for capture. Review these permissions before enabling. The live capture process status alone does not establish packet visibility; verify counters and alerts.
 
-GitHub Actions run 96 verified the code baseline, image build, rule updates, offline detection and live AF_PACKET detection on isolated virtual Ethernet. HAOS deployment and real network coverage still require validation. See [app documentation](hacz_suricata/DOCS.md) and [changelog](hacz_suricata/CHANGELOG.md).
+CI covers image build, rule updates, offline and isolated live capture, and dashboard regression tests. Version 0.13.3 was verified on HAOS; 0.14.0 requires deployment verification. See [app documentation](hacz_suricata/DOCS.md) and [changelog](hacz_suricata/CHANGELOG.md).
 
 ## Licensing
 
