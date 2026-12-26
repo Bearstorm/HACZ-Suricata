@@ -5,13 +5,13 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-render = runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))["render"]
+render_reviewed = runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))["render_reviewed"]
 
 def stage(source, approved, config, destination, validator=None):
     source, config, destination = map(Path, (source, config, destination))
     if source.resolve() == destination.resolve():
         raise ValueError("Source and candidate must differ")
-    content = render(source.read_text(), approved)
+    content, stale = render_reviewed(source.read_text(), approved)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         candidate = Path(tmp)/"candidate.rules"
@@ -23,4 +23,4 @@ def stage(source, approved, config, destination, validator=None):
         with candidate.open("rb") as handle:
             os.fsync(handle.fileno())
         os.replace(candidate,destination)
-    return destination
+    return destination, stale
