@@ -42,6 +42,7 @@ def page(accept_language=""):
         return html.escape(str(value if value is not None else "—"), quote=True)
     net = preflight["check"](dict(opts, capture_interface=sel.read()))
     status = load(ROOT / "status/status.json")
+    capture = runpy.run_path(str(HERE / "capture-status-v013.py"))["read"](ROOT)
     events = load(ROOT / "events/status.json")
     rules = runpy.run_path(str(HERE / "rule-status-v013.py"))["RuleStatus"]().read(ROOT / "rules")
     choices = sel.choices(net["interfaces"])
@@ -53,8 +54,10 @@ def page(accept_language=""):
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
     rows = [(t("Version","Verzia"), status.get("version","0.13.0")),
-            (t("Live monitoring","Živé monitorovanie"), t("Off — diagnostic only","Vypnuté — iba diagnostika")),
-            (t("Selected card","Vybraná karta"), net["selected"]),
+            (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
+            (t("Active card","Aktívna karta"), capture.get("active_interface")),
+            (t("Capture status","Stav zberu"), capture["capture_reason"]),
+            (t("Preview card (activate in app configuration)","Náhľad karty (aktivácia v konfigurácii aplikácie)"), net["selected"]),
             (t("Rule diagnostics","Diagnostika pravidiel"), rules["rule_report_status"]),
             (t("Unique rules","Unikátne pravidlá"), rules["unique_rule_ids"]),
             (t("Total alerts","Incidenty celkom"), events.get("alerts_total")),
