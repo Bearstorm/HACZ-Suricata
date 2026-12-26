@@ -97,6 +97,19 @@ sensors.update({
 
 sensors.update(rule_status_module["NAMES"])
 
+preflight = runpy.run_path("/live-preflight-v013.py")
+try:
+    with open("/data/options.json") as f:
+        options = json.load(f)
+except (OSError, ValueError):
+    options = {}
+if not isinstance(options, dict):
+    options = {}
+sensors.update({"capture_interface":"Vybrané sieťové rozhranie","capture_warning":"Upozornenie sieťového rozhrania","capture_selection_status":"Stav výberu sieťového rozhrania"})
+english_names = {"mode":"Operating mode","version":"Add-on version","suricata_version":"Suricata version","active_rules":"Active rules","last_rule_update":"Last rule update","last_selftest":"Last diagnostic test","last_maintenance":"Last maintenance","live_capture":"Live monitoring","rotation_candidates":"Rotation candidates","collector_ok":"Collector status","storage_ok":"Storage status","log_bytes":"Log size","database_bytes":"Database size","free_bytes":"Free space","database_ok":"Database integrity","alerts_total":"Total alerts","alerts_high":"High severity","alerts_medium":"Medium severity","alerts_low":"Low severity","last_alert":"Last alert","packets_processed":"Processed packets","packets_dropped":"Dropped packets","rule_report_status":"Rule diagnostics status","rule_report_time":"Rule diagnostics time","rule_bytes":"Rule size","unique_rule_ids":"Unique rules","duplicate_rule_ids":"Duplicate rules","download_diagnostics_seconds":"Download and diagnostics duration","update_child_cpu_seconds":"Update CPU time","update_child_peak_rss_kib":"Update process peak RSS","et_open_rules":"ET Open rules","et_pro_rules":"ET Pro rules","trafficid_rules":"OISF Traffic ID rules","sslbl_rules":"SSLBL rules","feodo_rules":"Feodo Tracker rules","capture_interface":"Selected network interface","capture_warning":"Network interface warning","capture_selection_status":"Network interface selection status"}
+if options.get("language", "en") != "sk":
+    sensors = {key: english_names[key] for key in sensors}
+
 for key, name in sensors.items():
     config = {
         "name": name,
@@ -108,6 +121,9 @@ for key, name in sensors.items():
         "device": device
     }
 
+    if key == "capture_interface":
+        config["json_attributes_topic"] = BASE + "/status"
+        config["json_attributes_template"] = '{{ {"available_interfaces": value_json.available_interfaces} | tojson }}'
     if key in ("log_bytes","database_bytes","free_bytes","rule_bytes"):
         config.update(unit_of_measurement="B",device_class="data_size",state_class="measurement")
     if key in ("download_diagnostics_seconds", "update_child_cpu_seconds"):
@@ -145,6 +161,8 @@ while True:
             )
 
         status.update(rule_status.read("/data/rules"))
+        network = preflight["check"](options)
+        status.update(capture_interface=network["selected"], capture_warning=network["warning"], capture_selection_status=network["reason"], available_interfaces=network["interfaces"])
         status["last_rule_update"] = read(
             "/data/last_update"
         )
