@@ -38,6 +38,9 @@ def settings(accept_language=""):
 def page(accept_language=""):
     opts, sel = settings(accept_language)
     sk = opts["language"] == "sk"
+    theme = Selection(ROOT / "status/theme", "auto").read()
+    if theme not in ("auto", "light", "dark"):
+        theme = "auto"
     def t(en, slovak):
         return slovak if sk else en
     def e(value):
@@ -55,7 +58,7 @@ def page(accept_language=""):
     extras = "".join('<label><input type="checkbox" name="extra" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.13.2")),
+    rows = [(t("Version","Verzia"), status.get("version","0.13.3")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
@@ -67,10 +70,11 @@ def page(accept_language=""):
             (t("Last alert","Posledný incident"), events.get("last_alert")),
             (t("MQTT integration","Integrácia MQTT"), t("Optional","Voliteľná"))]
     table = "".join("<tr><th>"+e(k)+"</th><td>"+e(v)+"</td></tr>" for k,v in rows)
-    return ('<!doctype html><html lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>HACZ Suricata</title><style>body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:#243447;background:#f4f6f8}section{background:white;padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button{font:inherit;padding:9px;max-width:100%}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd}td{overflow-wrap:anywhere}</style>'
+    return ('<!doctype html><html data-theme="'+theme+'" lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>HACZ Suricata</title><style>:root{color-scheme:light;--bg:#f4f6f8;--panel:#fff;--fg:#243447;--line:#cbd5e1;--input:#fff}html[data-theme=dark]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}@media(prefers-color-scheme:dark){html[data-theme=auto]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}}body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:var(--fg);background:var(--bg)}section{background:var(--panel);padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}td{overflow-wrap:anywhere}</style>'
             '<h1>HACZ Suricata IDS</h1><section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
             '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
+            '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
             +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section></html>')
 
@@ -110,14 +114,17 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length","0"))
             if not 0 < n <= 2048:
                 return self.send(400,"Invalid request")
-            form = parse_qs(self.rfile.read(n).decode("utf-8"), max_num_fields=10)
-            if set(form) - {"token","language","interface","feed","extra","interval"} or any(len(v)!=1 for k,v in form.items() if k!="extra"):
+            form = parse_qs(self.rfile.read(n).decode("utf-8"), max_num_fields=12)
+            if set(form) - {"token","language","interface","feed","extra","interval","theme"} or any(len(v)!=1 for k,v in form.items() if k!="extra"):
                 return self.send(400,"Invalid fields")
             if not secrets.compare_digest(form.get("token",[""])[0],TOKEN):
                 return self.send(403,"Forbidden")
             opts, sel = settings()
             lang = form.get("language",[""])[0]
             card = form.get("interface",[""])[0]
+            theme = form.get("theme",[Selection(ROOT / "status/theme","auto").read()])[0]
+            if theme not in ("auto","light","dark"):
+                return self.send(400,"Invalid theme")
             cards = preflight["check"](opts)["interfaces"]
             if lang not in ("auto","en","sk") or (card not in sel.choices(cards) and card != sel.read()):
                 return self.send(400,"Invalid selection")
@@ -127,6 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             if card != sel.read() and not sel.save(card,cards):
                 return self.send(400,"Invalid interface")
             Selection(ROOT / "status/language","auto").save(lang,["en","sk"])
+            Selection(ROOT / "status/theme","auto").save(theme,["light","dark"])
             self.send_response(303)
             self.send_header("Location","./")
             self.end_headers()
