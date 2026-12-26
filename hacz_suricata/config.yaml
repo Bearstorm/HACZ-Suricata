@@ -7,7 +7,10 @@ arch:
 startup: application
 boot: manual
 init: false
-host_network: false
+host_network: true
+privileged:
+  - NET_ADMIN
+  - NET_RAW
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:shield-search
