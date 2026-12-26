@@ -13,6 +13,9 @@ NAMES = {"rule_report_status": "Stav diagnostiky pravidiel",
          "rule_bytes": "Velkost pravidiel",
          "unique_rule_ids": "Unikatne pravidla",
          "duplicate_rule_ids": "Duplicitne pravidla"}
+NAMES.update({"download_diagnostics_seconds": "Trvanie stiahnutia a diagnostiky",
+              "update_child_cpu_seconds": "CPU cas aktualizacie",
+              "update_child_peak_rss_kib": "Max RSS procesu aktualizacie"})
 for source, prefix in SOURCES.items():
     NAMES[prefix+"_rules"] = source+" pravidla"
 
@@ -45,6 +48,8 @@ class RuleStatus:
             state.update(rule_report_status="ok", rule_report_time=report["measured_at"],
                          rule_bytes=combined["rule_bytes"], unique_rule_ids=combined["unique_rule_ids"],
                          duplicate_rule_ids=combined["duplicate_rule_ids"])
+            for metric in ("download_diagnostics_seconds", "update_child_cpu_seconds", "update_child_peak_rss_kib"):
+                state[metric] = report.get(metric)
             for name, prefix in SOURCES.items():
                 source = report["sources"].get(name)
                 state[prefix+"_rules"] = source["active_rules"] if source is not None else None
