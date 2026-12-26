@@ -59,13 +59,15 @@ def main():
                 reason = net["reason"]
                 if net["ready"] and not storage(ROOT)["storage_ok"]:
                     reason = "storage_limit"
+                elif net["ready"] and not (ROOT / "last_selftest").is_file():
+                    reason = "selftest_required"
                 elif net["ready"]:
                     rules = ROOT / "rules/suricata.rules"
-                    st = rules.stat()
-                    version = (st.st_ino, st.st_mtime_ns, st.st_size)
-                    if not st.st_size:
+                    st = rules.stat() if rules.is_file() else None
+                    if not st or not st.st_size:
                         reason = "missing_rules"
                     else:
+                        version = (st.st_ino, st.st_mtime_ns, st.st_size)
                         reason = "ready"
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 reason = "preflight_error"
