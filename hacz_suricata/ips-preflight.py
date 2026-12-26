@@ -19,6 +19,9 @@ def check(options, inventory):
         for key in ("physical", "carrier", "dedicated", "no_addresses", "no_routes", "no_master", "offloads_verified"):
             if item.get(key) is not True:
                 return False, n + ":" + key + "_not_verified"
+    mtu_a, mtu_b = inventory[a].get("mtu"), inventory[b].get("mtu")
+    if type(mtu_a) is not int or type(mtu_b) is not int or mtu_a < 68 or mtu_a != mtu_b:
+        return False, "mtu_missing_or_mismatch"
     return True, "preflight_passed"
 
 if __name__ == "__main__":
