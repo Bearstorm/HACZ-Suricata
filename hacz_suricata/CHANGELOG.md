@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0
+- Enable TPACKET_V3 for passive capture.
+- Add recent packet statistics, loss ratio, throughput and freshness checks.
+- Display severity counts and last 50 collected alerts from read-only SQLite.
+- Warn in dashboard at 1% packet loss; no active blocking.
+
 ## 0.13.3
 - Add persistent automatic (browser), light and dark appearance selection.
 - Style panels, tables and native form controls in both color schemes.
