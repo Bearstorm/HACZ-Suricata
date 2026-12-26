@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path("/data")
 HERE = Path(__file__).parent
 check = runpy.run_path(str(HERE / "live-preflight-v013.py"))["check"]
+Selection = runpy.run_path(str(HERE / "interface-selection-v013.py"))["Selection"]
 storage = runpy.run_path(str(HERE / "storage-guard-v011.py"))["storage_status"]
 
 def write_status(active, reason, interface=None):
@@ -51,9 +52,9 @@ def main():
             interface = None
             try:
                 opts = json.loads((ROOT / "options.json").read_text())
-                # Authorization and interface come only from Supervisor options.
-                # Web/MQTT selection remains a preview, not capture authorization.
-                net = check(opts)
+                # Supervisor authorizes capture; local selection chooses the interface.
+                selected = Selection(ROOT / "status/interface-selection", opts.get("capture_interface", "auto")).read()
+                net = check(dict(opts, capture_interface=selected))
                 interface = net["selected"]
                 reason = net["reason"]
                 if net["ready"] and not storage(ROOT)["storage_ok"]:
