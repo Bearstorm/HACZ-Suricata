@@ -10,6 +10,6 @@ p=Path(sys.argv[1])
 source=p/'feed'/'suricata.rules'
 assert source.stat().st_size>100000
 stage=runpy.run_path('/opt/hacz-ips/ips-rule-stage.py')['stage']
-stage(source,[],Path('/etc/suricata/suricata.yaml'),p/'candidate.rules')
+stage(source,{},Path('/etc/suricata/suricata.yaml'),p/'candidate.rules')
 print("Public feed candidate validated")
 PY
