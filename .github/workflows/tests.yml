@@ -35,6 +35,8 @@ jobs:
         run: python3 rule-status-v013-test.py
       - name: Network interface selection tests
         run: python3 live-preflight-v013-test.py
+      - name: Capture metrics tests
+        run: python3 capture-metrics-v014-test.py
       - name: Capture status freshness tests
         run: python3 capture-status-v013-test.py
       - name: Persistent interface selection tests
