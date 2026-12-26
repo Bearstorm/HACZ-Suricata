@@ -37,12 +37,14 @@ base=yaml.safe_load(Path('/etc/suricata/suricata.yaml').read_text())
 candidate=yaml.safe_load(runpy.run_path('hacz_suricata/ips-inline-config.py')['render']('ips0','ips1'))
 base.update(candidate)
 base['default-log-dir']=str(p)
+base['default-rule-path']=str(p)
+base['rule-files']=['test.rules']
 base['unix-command']={'enabled':True,'filename':str(p/'command.sock')}
 (p/'config.yaml').write_text(yaml.safe_dump(base, version=(1,1), explicit_start=True))
 (p/'test.rules').write_text('drop icmp any any -> any any (msg:"HACZ LAB DROP"; itype:8; sid:990001; rev:1;)\n')
 PY
 ip netns exec haczips suricata -T -c "$tmp/config.yaml" -S "$tmp/test.rules" -l "$tmp"
-ip netns exec haczips suricata --af-packet -c "$tmp/config.yaml" -S "$tmp/test.rules" -l "$tmp" >"$tmp/process.log" 2>&1 &
+ip netns exec haczips suricata --af-packet -c "$tmp/config.yaml" -l "$tmp" >"$tmp/process.log" 2>&1 &
 pid=$!
 sleep 8
 kill -0 "$pid"
@@ -64,7 +66,9 @@ source=p/'source.rules'
 source.write_text((p/'test.rules').read_text())
 runpy.run_path('hacz_suricata/ips-rule-stage.py')['stage'](source,[],p/'config.yaml',p/'test.rules')
 PY
-ip netns exec haczips suricatasc -c reload-rules "$tmp/command.sock"
+ip netns exec haczips suricatasc -c reload-rules "$tmp/command.sock" > "$tmp/reload.json"
+cat "$tmp/reload.json"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["return"]=="OK"' "$tmp/reload.json"
 kill -0 "$pid"
 ip netns exec haczleft ping -c 2 -W 2 198.18.0.2
 sleep 3
