@@ -1,5 +1,5 @@
 name: HACZ Suricata IDS
-version: "0.13.1"
+version: "0.13.2"
 slug: hacz_suricata
 description: Passive network intrusion detection
 arch:
@@ -12,7 +12,7 @@ privileged:
   - NET_ADMIN
   - NET_RAW
 ingress: true
-ingress_port: 8099
+ingress_port: 0
 panel_icon: mdi:shield-search
 panel_title: HACZ Suricata
 options:
