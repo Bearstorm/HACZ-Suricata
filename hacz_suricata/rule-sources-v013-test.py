@@ -9,6 +9,8 @@ with tempfile.TemporaryDirectory() as d:
     out = root / "out"
     out.mkdir()
     enabled = {}
+    online_updates = []
+    offline_updates = []
     fixtures = {"et/open": [1, 2], "oisf/trafficid": [2, 3]}
     def fake(args, secret=None):
         state = args[args.index("--data-dir") + 1]
@@ -16,11 +18,17 @@ with tempfile.TemporaryDirectory() as d:
             enabled[state] = []
         elif "enable-source" in args:
             enabled[state].append(args[-1])
+        elif "disable-source" in args:
+            enabled[state].remove(args[-1])
         elif "--output" in args:
+            (offline_updates if "--offline" in args else online_updates).append(tuple(enabled[state]))
             ids = sorted({sid for name in enabled[state] for sid in fixtures[name]})
             target = Path(args[args.index("--output") + 1]) / "suricata.rules"
             target.write_text("".join(f"alert tcp any any -> any any (sid:{sid}; rev:1;)\n" for sid in ids))
     report = m["diagnostic_download"](["et/open", "oisf/trafficid"], "", out, root, fake)
+    assert len(online_updates) == 1
+    assert len(offline_updates) == 2
+    assert all(len(s) == 1 for s in offline_updates)
     assert report["sources"]["et/open"]["active_rules"] == 2
     assert report["sources"]["oisf/trafficid"]["overlap_with_previous_sources"] == 1
     assert report["combined"]["active_rules"] == 3
