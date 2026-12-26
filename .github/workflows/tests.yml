@@ -130,6 +130,10 @@ jobs:
           cat > "$RUNNER_TEMP/hacz-supervisor/mock.py" <<'PY'
           import http.server, socketserver, os
           class Handler(http.server.BaseHTTPRequestHandler):
+              def address_string(self):
+                  return 'unix-socket'
+              def log_message(self, format, *args):
+                  pass
               def do_GET(self):
                   if self.path != "/addons/self/info" or self.headers.get("Authorization") != "Bearer ci-test":
                       self.send_error(403)
