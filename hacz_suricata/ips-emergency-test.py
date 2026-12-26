@@ -20,4 +20,18 @@ class EmergencyTests(unittest.TestCase):
                     deactivate("source","config",p,"socket",reload)
                 self.assertEqual(calls,["alert","previous"])
                 self.assertEqual(p.read_text(),"previous")
+    def test_reviewed_success(self):
+        apply=deactivate.__globals__["apply_reviewed"]
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"rules"; p.write_text("previous")
+            approvals={1:"a"*64}
+            def stage(source, approved, config, candidate):
+                self.assertEqual(approved,approvals)
+                candidate.write_text("alert")
+                return candidate,[1]
+            def reload(socket):
+                self.assertEqual(p.read_text(),"alert")
+            apply.__globals__["stage"]=stage
+            self.assertEqual(apply("source",approvals,"config",p,"socket",reload),[1])
+            self.assertEqual(p.read_text(),"alert")
 if __name__=="__main__": unittest.main()
