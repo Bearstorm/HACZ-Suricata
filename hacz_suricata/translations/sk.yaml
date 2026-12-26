@@ -1,0 +1,22 @@
+configuration:
+  language:
+    name: "Jazyk"
+    description: "Angličtina (en) alebo slovenčina (sk). Po zmene reštartuj doplnok."
+  capture_interface:
+    name: "Sieťové rozhranie"
+    description: "Auto vyberie jedinú viditeľnú fyzickú kartu. Pri viacerých kartách zadaj jeden zo zistených názvov."
+  live_capture:
+    name: "Živé monitorovanie"
+    description: "Vyhradené pre budúce pasívne zachytávanie. Zatiaľ iba diagnostika."
+  rule_feed:
+    name: "Hlavný zdroj pravidiel"
+    description: "Vyber ET Open alebo ET Pro."
+  additional_sources:
+    name: "Doplnkové zdroje pravidiel"
+    description: "Vyber voliteľné bezplatné zdroje."
+  update_interval_hours:
+    name: "Interval aktualizácie"
+    description: "Počet hodín medzi úspešnými aktualizáciami."
+  et_pro_key:
+    name: "Predplatiteľský kľúč ET Pro"
+    description: "Potrebný iba pre ET Pro. Uchovávaj v súkromí."
