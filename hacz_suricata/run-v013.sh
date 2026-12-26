@@ -4,7 +4,8 @@ set -eu
 echo "HACZ Suricata IDS 0.13.0"
 suricata -V
 
-mkdir -p /data/rules /data/logs /data/update
+mkdir -p /data/rules /data/logs /data/update /data/status
+rm -f /data/status/capture.json
 
 if python3 /storage-guard-v011.py /data; then
 if [ ! -s /data/rules/suricata.rules ]; then
@@ -49,6 +50,7 @@ python3 /collector-v011-test.py
 else
     echo HACZ_STORAGE_PROTECTIVE_MODE
 fi
+python3 /watchdog-v011.py capture 90 python3 /live-capture-v013.py &
 python3 /watchdog-v011.py collector 600 python3 /collector-runtime-v011.py &
 
 python3 /watchdog-v011.py maintenance 4200 /maintenance-v013.sh &
