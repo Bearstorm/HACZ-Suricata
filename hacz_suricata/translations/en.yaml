@@ -1,7 +1,7 @@
 configuration:
   language:
     name: "Language"
-    description: "English (en) or Slovak (sk). Restart the app after changing."
+    description: "Automatic (browser for web, English for MQTT), English or Slovak. Restart for MQTT label changes."
   capture_interface:
     name: "Network interface"
     description: "Auto selects the only visible physical card. With several cards enter one of the detected names."
