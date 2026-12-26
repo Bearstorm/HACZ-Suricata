@@ -3,6 +3,12 @@ set -eu
 tmp=$(mktemp -d)
 pid=""
 cleanup() {
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    for log in "$tmp/process.log" "$tmp/suricata.log" "$tmp/stats.log" "$tmp/eve.json"; do
+      if [ -f "$log" ]; then echo "=== $log ==="; tail -n 40 "$log"; fi
+    done
+  fi
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   for n in haczleft haczips haczright; do ip netns del "$n" 2>/dev/null || true; done
   rm -rf "$tmp"
@@ -21,7 +27,7 @@ for pair in 'haczleft left0' 'haczright right0' 'haczips ips0' 'haczips ips1'; d
   ns=${pair%% *}
   dev=${pair#* }
   ip -n "$ns" link set "$dev" up
-  ip netns exec "$ns" ethtool -K "$dev" gro off gso off tso off
+  ip netns exec "$ns" ethtool -K "$dev" gro off gso off tso off tx off
 done
 python3 - "$tmp" <<'PY'
 import runpy,sys,yaml
