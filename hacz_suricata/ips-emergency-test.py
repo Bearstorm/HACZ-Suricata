@@ -9,7 +9,9 @@ class EmergencyTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 p=Path(d)/"rules"; p.write_text("previous")
                 calls=[]
-                def stage(*args): p.write_text("alert")
+                def stage(*args):
+                    p.write_text("alert")
+                    return p, []
                 def reload(socket):
                     calls.append(p.read_text())
                     if len(calls)==1 or not rollback_ok: raise RuntimeError("failed")
