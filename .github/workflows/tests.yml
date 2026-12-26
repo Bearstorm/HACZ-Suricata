@@ -37,6 +37,8 @@ jobs:
         run: python3 live-preflight-v013-test.py
       - name: Persistent interface selection tests
         run: python3 interface-selection-v013-test.py
+      - name: Language negotiation tests
+        run: python3 language-v013-test.py
       - name: Build add-on image
         run: docker build -t hacz-suricata:ci .
       - name: Offline Suricata detection test
