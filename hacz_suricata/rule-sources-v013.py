@@ -1,0 +1,92 @@
+"""HACZ rule source selection. Copyright (c) 2026 Bearstorm."""
+import json
+import re
+import subprocess
+import tempfile
+import sys
+import runpy
+from datetime import datetime, timezone
+from pathlib import Path
+
+EXTRA = {"oisf/trafficid", "abuse.ch/sslbl-blacklist", "abuse.ch/feodotracker"}
+
+def options(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid app options")
+    feed = raw.get("rule_feed", "et/open")
+    extra = raw.get("additional_sources", [])
+    interval = raw.get("update_interval_hours", 24)
+    key = raw.get("et_pro_key", "")
+    if feed not in ("et/open", "et/pro"):
+        raise ValueError("Invalid primary feed")
+    if not isinstance(extra, list) or any(not isinstance(x, str) or x not in EXTRA for x in extra):
+        raise ValueError("Invalid additional sources")
+    if type(interval) is not int or not 6 <= interval <= 24:
+        raise ValueError("Invalid update interval")
+    if feed == "et/pro" and (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{1,256}", key)):
+        raise ValueError("ET Pro subscription key missing or invalid format")
+    return [feed, *dict.fromkeys(extra)], interval, key if feed == "et/pro" else ""
+
+def load(path):
+    p = Path(path)
+    return options(json.loads(p.read_text()) if p.exists() else {})
+
+def invoke(args, secret=None):
+    # Never relay upstream output: URLs and errors can contain credentials.
+    subprocess.run(args, input=(secret + "\n") if secret else "", text=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   check=True, timeout=600)
+
+def download(selected, key, output, workspace, runner=invoke):
+    # Fresh state prevents stale credentials, enabled sources and cached fallback.
+    with tempfile.TemporaryDirectory(prefix="feeds-", dir=workspace) as tmp:
+        cmd = ["suricata-update", "--data-dir", tmp]
+        runner(cmd + ["update-sources"])
+        for name in selected:
+            runner(cmd + ["enable-source", name], key if name == "et/pro" else None)
+        runner(cmd + ["--output", str(output), "--no-test"])
+        if not (Path(output) / "suricata.rules").is_file() or not (Path(output) / "suricata.rules").stat().st_size:
+            raise RuntimeError("Empty ruleset")
+
+def diagnostic_download(selected, key, output, workspace, runner=invoke):
+    """Measure each source independently, then build the actual combined ruleset.
+
+    Counts are enabled rules in standalone updater output, not raw provider
+    totals. Independent downloads can observe different provider snapshots.
+    """
+    diagnostics = runpy.run_path(str(Path(__file__).with_name("rule-diagnostics-v013.py")))
+    output = Path(output)
+    with tempfile.TemporaryDirectory(prefix="inventory-", dir=workspace) as tmp:
+        root = Path(tmp)
+        paths = {}
+        for index, name in enumerate(selected):
+            target = root / str(index)
+            target.mkdir()
+            download([name], key if name == "et/pro" else "", target, workspace, runner)
+            paths[name] = target / "suricata.rules"
+        sources = diagnostics["compare_sources"](paths)
+        download(selected, key, output, workspace, runner)
+        combined, _ = diagnostics["inventory"](output / "suricata.rules")
+        report = {"schema": 1, "measured_at": datetime.now(timezone.utc).isoformat(),
+                  "sources": sources, "combined": combined,
+                  "count_basis": "standalone_enabled_output"}
+        (output / "rule-diagnostics.json").write_text(json.dumps(report), encoding="utf-8")
+    return report
+
+def main():
+    try:
+        selected, interval, key = load("/data/options.json")
+        if sys.argv[1] == "interval":
+            print(interval * 3600)
+        elif sys.argv[1] == "download":
+            diagnostic_download(selected, key, Path(sys.argv[2]), "/data/update")
+            print("HACZ RULE SOURCE DOWNLOAD PASSED")
+        else:
+            raise ValueError("Unknown operation")
+    except Exception:
+        print("HACZ RULE SOURCE ERROR: check configuration or provider availability", file=sys.stderr)
+        return 1
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
