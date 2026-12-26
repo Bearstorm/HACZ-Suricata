@@ -15,5 +15,15 @@ class PolicyTests(unittest.TestCase):
         for source,ids in [(A,[2]),(A,[True]),(A+"\n"+A,[]),("bad",[]),(A.replace("alert","pass",1),[])]:
             with self.subTest(source=source,ids=ids), self.assertRaises(ValueError):
                 render(source,ids)
+    def test_reviewed(self):
+        module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+        approved={1:module["fingerprint"](A)}
+        for rule in (A.replace("rev:1","rev:2"),A.replace('msg:"test"','msg:"changed"')):
+            result,stale=module["render_reviewed"](rule,approved)
+            self.assertTrue(result.startswith("alert "))
+            self.assertEqual(stale,[1])
+        result,stale=module["render_reviewed"](A,approved)
+        self.assertTrue(result.startswith("drop "))
+        self.assertEqual(stale,[])
 if __name__=="__main__":
     unittest.main()
