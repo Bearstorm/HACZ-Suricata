@@ -48,6 +48,7 @@ def page(accept_language=""):
     net = preflight["check"](dict(opts, capture_interface=sel.read()))
     status = load(ROOT / "status/status.json")
     capture = runpy.run_path(str(HERE / "capture-status-v013.py"))["read"](ROOT)
+    metrics = runpy.run_path(str(HERE / "capture-metrics-v014.py"))["read"](ROOT, capture["live_capture"])
     events = load(ROOT / "events/status.json")
     rules = runpy.run_path(str(HERE / "rule-status-v013.py"))["RuleStatus"]().read(ROOT / "rules")
     choices = sel.choices(net["interfaces"])
@@ -63,6 +64,11 @@ def page(accept_language=""):
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
             (t("Selected card","Vybraná karta"), net["selected"]),
+            (t("Packet statistics","Štatistiky paketov"), metrics["status"]),
+            (t("Kernel packets (current run)","Pakety jadra (aktuálny beh)"), metrics.get("packets")),
+            (t("Kernel drops","Stratené pakety"), metrics.get("drops")),
+            (t("Drop ratio (%)","Strata paketov (%)"), metrics.get("drop_percent")),
+            (t("Last sample","Posledná vzorka"), metrics.get("timestamp")),
             (t("Rule diagnostics","Diagnostika pravidiel"), rules["rule_report_status"]),
             (t("Unique rules","Unikátne pravidlá"), rules["unique_rule_ids"]),
             (t("Total alerts","Incidenty celkom"), events.get("alerts_total")),
