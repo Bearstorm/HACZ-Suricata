@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import sys
 import runpy
+import time
+import resource
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -52,6 +54,8 @@ def diagnostic_download(selected, key, output, workspace, runner=invoke):
     """Download together once, then measure each source from the same cache."""
     diagnostics = runpy.run_path(str(Path(__file__).with_name("rule-diagnostics-v013.py")))
     output = Path(output)
+    started = time.monotonic()
+    cpu_start = resource.getrusage(resource.RUSAGE_CHILDREN)
     with tempfile.TemporaryDirectory(prefix="inventory-", dir=workspace) as tmp:
         root = Path(tmp)
         cmd = ["suricata-update", "--data-dir", tmp]
@@ -75,7 +79,11 @@ def diagnostic_download(selected, key, output, workspace, runner=invoke):
                 if other != name:
                     runner(cmd + ["enable-source", other], key if other == "et/pro" else None)
         sources = diagnostics["compare_sources"](paths)
-        report = {"schema": 1, "measured_at": datetime.now(timezone.utc).isoformat(),
+        cpu_end = resource.getrusage(resource.RUSAGE_CHILDREN)
+        report = {"schema": 1,
+                  "download_diagnostics_seconds": round(time.monotonic()-started, 3),
+                  "update_child_cpu_seconds": round(cpu_end.ru_utime+cpu_end.ru_stime-cpu_start.ru_utime-cpu_start.ru_stime, 3),
+                  "update_child_peak_rss_kib": cpu_end.ru_maxrss, "measured_at": datetime.now(timezone.utc).isoformat(),
                   "sources": sources, "combined": combined,
                   "count_basis": "offline_standalone_enabled_output"}
         (output / "rule-diagnostics.json").write_text(json.dumps(report), encoding="utf-8")
