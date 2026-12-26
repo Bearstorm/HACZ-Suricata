@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as d:
         assert request(allowed=False)[0]==403
         code,body=request()
         assert code==200 and "Nastavenia" in body
+        assert 'data-theme="auto"' in body and "prefers-color-scheme:dark" in body
         assert "fixture-private-key" not in body
         fields={"token":m["TOKEN"],"language":"en","interface":"auto","feed":"et/open","extra":["oisf/trafficid"],"interval":"12"}
         assert request("POST",dict(fields,token="bad"))[0]==403
@@ -43,6 +44,12 @@ with tempfile.TemporaryDirectory() as d:
         assert not (root/"status/feed-settings.json").exists()
         assert request("POST",fields)[0]==303
         assert "Settings" in request()[1]
+        for theme in ("dark","light","auto"):
+            assert request("POST",dict(fields,theme=theme))[0]==303
+            assert f'data-theme="{theme}"' in request()[1]
+            assert (root/"status/theme").read_text().strip()==theme
+        assert request("POST",dict(fields,theme="invalid"))[0]==400
+        assert (root/"status/theme").read_text().strip()=="auto"
         saved=json.loads((root/"status/feed-settings.json").read_text())
         assert saved["update_interval_hours"]==12
         assert "fixture-private-key" not in json.dumps(saved)
