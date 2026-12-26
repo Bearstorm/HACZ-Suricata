@@ -5,7 +5,7 @@ RUN apt-get update \
        suricata suricata-update ca-certificates python3-paho-mqtt \
     && rm -rf /var/lib/apt/lists/*
 
-COPY run-v012.sh /run.sh
+COPY run-v013.sh /run.sh
 RUN chmod +x /run.sh
 
 CMD ["/run.sh"]
@@ -19,7 +19,7 @@ RUN chmod +x /update-rules.sh
 COPY maintenance.sh /maintenance.sh
 RUN chmod +x /maintenance.sh
 
-COPY mqtt-status-v011.py /mqtt-status.py
+COPY mqtt-status-v013.py /mqtt-status.py
 
 COPY watchdog.sh /watchdog.sh
 RUN chmod +x /watchdog.sh
@@ -53,3 +53,10 @@ COPY watchdog-v011.py /watchdog-v011.py
 COPY rule-sources-v012.py /rule-sources-v012.py
 COPY update-rules-v012.sh /update-rules-v012.sh
 RUN chmod +x /update-rules-v012.sh
+
+COPY rule-sources-v013.py /rule-sources-v013.py
+COPY rule-diagnostics-v013.py /rule-diagnostics-v013.py
+COPY rule-status-v013.py /rule-status-v013.py
+COPY maintenance-v013.sh /maintenance-v013.sh
+COPY update-rules-v013.sh /update-rules-v013.sh
+RUN chmod +x /maintenance-v013.sh /update-rules-v013.sh
