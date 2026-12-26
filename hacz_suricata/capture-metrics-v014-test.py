@@ -18,4 +18,16 @@ with tempfile.TemporaryDirectory() as d:
     event["stats"]["capture"]["kernel_drops"]=-1
     p.write_text(json.dumps(event)+"\n")
     assert read(root,True,now)["status"]=="unavailable"
+    event["stats"].update(uptime=100,decoder={"bytes":1000000})
+    event["stats"]["capture"].update(kernel_packets=1000,kernel_drops=20)
+    old=json.dumps(event)
+    event["timestamp"]=datetime.fromtimestamp(now+10,timezone.utc).isoformat()
+    event["stats"].update(uptime=110,decoder={"bytes":3500000})
+    event["stats"]["capture"].update(kernel_packets=2000,kernel_drops=25)
+    p.write_text(old+"\n"+json.dumps(event)+"\n")
+    m=read(root,True,now+10)
+    assert m["packets_per_second"]==100 and m["decoded_mbps"]==2
+    event["stats"]["uptime"]=2
+    p.write_text(old+"\n"+json.dumps(event)+"\n")
+    assert "packets_per_second" not in read(root,True,now+10)
 print("HACZ_CAPTURE_METRICS_TEST_PASSED")
