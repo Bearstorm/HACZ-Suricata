@@ -57,18 +57,9 @@ receiver=$!
 sleep 1
 ip netns exec haczleft python3 -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(5); s.sendto(b"HACZ benign",("198.18.0.2",19001)); assert s.recvfrom(1024)[0]==b"HACZ benign"'
 wait "$receiver"
-# Validate and atomically replace the lab rules, then request synchronous reload.
-python3 - "$tmp" <<'PY'
-import runpy,sys
-from pathlib import Path
-p=Path(sys.argv[1])
-source=p/'source.rules'
-source.write_text((p/'test.rules').read_text())
-runpy.run_path('hacz_suricata/ips-rule-stage.py')['stage'](source,[],p/'config.yaml',p/'test.rules')
-PY
-ip netns exec haczips suricatasc -c reload-rules "$tmp/command.sock" > "$tmp/reload.json"
-cat "$tmp/reload.json"
-python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["return"]=="OK"' "$tmp/reload.json"
+# Emergency rule deactivation uses the same validated staging mechanism.
+cp "$tmp/test.rules" "$tmp/source.rules"
+ip netns exec haczips python3 hacz_suricata/ips-emergency.py "$tmp/source.rules" "$tmp/config.yaml" "$tmp/test.rules" "$tmp/command.sock"
 kill -0 "$pid"
 ip netns exec haczleft ping -c 2 -W 2 198.18.0.2
 sleep 3
