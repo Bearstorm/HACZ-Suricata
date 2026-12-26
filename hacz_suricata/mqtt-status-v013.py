@@ -125,13 +125,12 @@ if not isinstance(options, dict):
     options = {}
 sensors.update({"capture_interface":"Vybrané sieťové rozhranie","capture_warning":"Upozornenie sieťového rozhrania","capture_selection_status":"Stav výberu sieťového rozhrania"})
 english_names = {"mode":"Operating mode","version":"Add-on version","suricata_version":"Suricata version","active_rules":"Active rules","last_rule_update":"Last rule update","last_selftest":"Last diagnostic test","last_maintenance":"Last maintenance","live_capture":"Live monitoring","rotation_candidates":"Rotation candidates","collector_ok":"Collector status","storage_ok":"Storage status","log_bytes":"Log size","database_bytes":"Database size","free_bytes":"Free space","database_ok":"Database integrity","alerts_total":"Total alerts","alerts_high":"High severity","alerts_medium":"Medium severity","alerts_low":"Low severity","last_alert":"Last alert","packets_processed":"Processed packets","packets_dropped":"Dropped packets","rule_report_status":"Rule diagnostics status","rule_report_time":"Rule diagnostics time","rule_bytes":"Rule size","unique_rule_ids":"Unique rules","duplicate_rule_ids":"Duplicate rules","download_diagnostics_seconds":"Download and diagnostics duration","update_child_cpu_seconds":"Update CPU time","update_child_peak_rss_kib":"Update process peak RSS","et_open_rules":"ET Open rules","et_pro_rules":"ET Pro rules","trafficid_rules":"OISF Traffic ID rules","sslbl_rules":"SSLBL rules","feodo_rules":"Feodo Tracker rules","capture_interface":"Selected network interface","capture_warning":"Network interface warning","capture_selection_status":"Network interface selection status"}
-if options.get("language", "en") != "sk":
-    sensors = {key: english_names[key] for key in sensors}
 
 selection_module = runpy.run_path("/interface-selection-v013.py")
 selection = selection_module["Selection"]("/data/status/interface-selection", options.get("capture_interface", "auto"))
-language_selection = selection_module["Selection"]("/data/status/language", options.get("language", "en"))
-options["language"] = language_selection.read()
+language_selection = selection_module["Selection"]("/data/status/language", options.get("language", "auto"))
+resolve_language = runpy.run_path("/language-v013.py")["resolve"]
+options["language"] = resolve_language(language_selection.read())
 sensors = {key: english_names[key] for key in sensors} if options["language"] != "sk" else sensors
 select_config_topic = "homeassistant/select/hacz_suricata/network_interface/config"
 select_state_topic = BASE + "/interface/state"
