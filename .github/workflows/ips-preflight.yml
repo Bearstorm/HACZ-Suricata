@@ -1,0 +1,11 @@
+name: IPS preflight tests
+on:
+  push:
+    branches: ['experimental/ips-0.15']
+  workflow_dispatch:
+jobs:
+  safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 hacz_suricata/ips-preflight-test.py
