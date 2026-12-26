@@ -37,7 +37,7 @@ base=yaml.safe_load(Path('/etc/suricata/suricata.yaml').read_text())
 candidate=yaml.safe_load(runpy.run_path('hacz_suricata/ips-inline-config.py')['render']('ips0','ips1'))
 base.update(candidate)
 base['default-log-dir']=str(p)
-base['unix-command']={'enabled':False}
+base['unix-command']={'enabled':True,'filename':str(p/'command.sock')}
 (p/'config.yaml').write_text(yaml.safe_dump(base, version=(1,1), explicit_start=True))
 (p/'test.rules').write_text('drop icmp any any -> any any (msg:"HACZ LAB DROP"; itype:8; sid:990001; rev:1;)\n')
 PY
@@ -55,6 +55,18 @@ receiver=$!
 sleep 1
 ip netns exec haczleft python3 -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(5); s.sendto(b"HACZ benign",("198.18.0.2",19001)); assert s.recvfrom(1024)[0]==b"HACZ benign"'
 wait "$receiver"
+# Validate and atomically replace the lab rules, then request synchronous reload.
+python3 - "$tmp" <<'PY'
+import runpy,sys
+from pathlib import Path
+p=Path(sys.argv[1])
+source=p/'source.rules'
+source.write_text((p/'test.rules').read_text())
+runpy.run_path('hacz_suricata/ips-rule-stage.py')['stage'](source,[],p/'config.yaml',p/'test.rules')
+PY
+ip netns exec haczips suricatasc -c reload-rules "$tmp/command.sock"
+kill -0 "$pid"
+ip netns exec haczleft ping -c 2 -W 2 198.18.0.2
 sleep 3
 kill -INT "$pid"
 wait "$pid"
