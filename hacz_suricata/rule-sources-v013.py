@@ -30,8 +30,8 @@ def options(raw):
     return [feed, *dict.fromkeys(extra)], interval, key if feed == "et/pro" else ""
 
 def load(path):
-    p = Path(path)
-    return options(json.loads(p.read_text()) if p.exists() else {})
+    settings = runpy.run_path(str(Path(__file__).with_name("feed-settings-v013.py")))
+    return options(settings["effective"](path))
 
 def invoke(args, secret=None):
     # Never relay upstream output: URLs and errors can contain credentials.
