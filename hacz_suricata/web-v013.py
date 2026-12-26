@@ -1,0 +1,112 @@
+"""Local HA ingress dashboard. No direct external port or capture control."""
+import html
+import json
+import os
+import runpy
+import secrets
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs
+
+ROOT = Path("/data")
+HERE = Path(__file__).parent
+preflight = runpy.run_path(str(HERE / "live-preflight-v013.py"))
+Selection = runpy.run_path(str(HERE / "interface-selection-v013.py"))["Selection"]
+TOKEN = secrets.token_urlsafe(32)
+
+def load(path):
+    try:
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+def settings():
+    opts = load(ROOT / "options.json")
+    lang = Selection(ROOT / "status/language", opts.get("language", "en")).read()
+    opts["language"] = lang if lang in ("en", "sk") else "en"
+    sel = Selection(ROOT / "status/interface-selection", opts.get("capture_interface", "auto"))
+    return opts, sel
+
+def page():
+    opts, sel = settings()
+    sk = opts["language"] == "sk"
+    def t(en, slovak):
+        return slovak if sk else en
+    def e(value):
+        return html.escape(str(value if value is not None else "—"), quote=True)
+    net = preflight["check"](dict(opts, capture_interface=sel.read()))
+    status = load(ROOT / "status/status.json")
+    events = load(ROOT / "events/status.json")
+    rules = runpy.run_path(str(HERE / "rule-status-v013.py"))["RuleStatus"]().read(ROOT / "rules")
+    choices = sel.choices(net["interfaces"])
+    if sel.read() not in choices:
+        choices.append(sel.read())
+    options = "".join('<option value="'+e(c)+'"'+(" selected" if c==sel.read() else "")+'>'+e(t("Automatic","Automaticky") if c=="auto" else c)+'</option>' for c in choices)
+    rows = [(t("Version","Verzia"), status.get("version","0.13.0")),
+            (t("Live monitoring","Živé monitorovanie"), t("Off — diagnostic only","Vypnuté — iba diagnostika")),
+            (t("Selected card","Vybraná karta"), net["selected"]),
+            (t("Rule diagnostics","Diagnostika pravidiel"), rules["rule_report_status"]),
+            (t("Unique rules","Unikátne pravidlá"), rules["unique_rule_ids"]),
+            (t("Total alerts","Incidenty celkom"), events.get("alerts_total")),
+            (t("High severity","Vysoká závažnosť"), events.get("alerts_high")),
+            (t("Last alert","Posledný incident"), events.get("last_alert")),
+            (t("MQTT integration","Integrácia MQTT"), t("Optional","Voliteľná"))]
+    table = "".join("<tr><th>"+e(k)+"</th><td>"+e(v)+"</td></tr>" for k,v in rows)
+    return ('<!doctype html><html lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>HACZ Suricata</title><style>body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:#243447;background:#f4f6f8}section{background:white;padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button{font:inherit;padding:9px;max-width:100%}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd}td{overflow-wrap:anywhere}</style>'
+            '<h1>HACZ Suricata IDS</h1><section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
+            '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="en"'+(" selected" if not sk else "")+'>English</option><option value="sk"'+(" selected" if sk else "")+'>Slovenčina</option></select>'
+            '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
+            '<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section></html>')
+
+class Handler(BaseHTTPRequestHandler):
+    def allowed(self):
+        return self.client_address[0] == "172.30.32.2"
+    def send(self, code, body):
+        raw = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type","text/html; charset=utf-8")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
+        self.send_header("Content-Length",str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+    def do_GET(self):
+        if not self.allowed():
+            return self.send(403,"Forbidden")
+        if self.path != "/":
+            return self.send(404,"Not found")
+        self.send(200,page())
+    def do_POST(self):
+        if not self.allowed():
+            return self.send(403,"Forbidden")
+        if self.path != "/":
+            return self.send(404,"Not found")
+        try:
+            n = int(self.headers.get("Content-Length","0"))
+            if not 0 < n <= 2048:
+                return self.send(400,"Invalid request")
+            form = parse_qs(self.rfile.read(n).decode("utf-8"), max_num_fields=4)
+            if not secrets.compare_digest(form.get("token",[""])[0],TOKEN):
+                return self.send(403,"Forbidden")
+            opts, sel = settings()
+            lang = form.get("language",[""])[0]
+            card = form.get("interface",[""])[0]
+            cards = preflight["check"](opts)["interfaces"]
+            if lang not in ("en","sk") or (card not in sel.choices(cards) and card != sel.read()):
+                return self.send(400,"Invalid selection")
+            if card != sel.read() and not sel.save(card,cards):
+                return self.send(400,"Invalid interface")
+            Selection(ROOT / "status/language","en").save(lang,["en","sk"])
+            self.send_response(303)
+            self.send_header("Location","./")
+            self.end_headers()
+        except (ValueError, OSError, UnicodeError):
+            self.send(400,"Unable to save")
+    def log_message(self, format, *args):
+        pass
+
+if __name__ == "__main__":
+    HTTPServer(("0.0.0.0",8099),Handler).serve_forever()
