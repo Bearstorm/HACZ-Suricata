@@ -12,6 +12,7 @@ jobs:
       - run: python3 hacz_suricata/ips-inline-config-test.py
       - run: python3 hacz_suricata/ips-rule-policy-test.py
       - run: python3 hacz_suricata/ips-rule-stage-test.py
+      - run: python3 hacz_suricata/ips-inventory-test.py
   inline-lab:
     runs-on: ubuntu-latest
     steps:
