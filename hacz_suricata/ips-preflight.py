@@ -1,6 +1,7 @@
 """Experimental IPS preflight; never changes host networking or starts capture."""
 import json
 import re
+import runpy
 from pathlib import Path
 
 def check(options, inventory):
@@ -25,5 +26,9 @@ def check(options, inventory):
     return True, "preflight_passed"
 
 if __name__ == "__main__":
-    # Standalone diagnostic only. No trusted inventory provider is wired yet.
-    print(json.dumps({"ready": False, "reason": "inventory_provider_not_implemented"}))
+    # Read-only diagnostics; dedication and offloads remain unverified.
+    try:
+        inventory = runpy.run_path(str(Path(__file__).with_name("ips-inventory.py")))["inventory"]()
+        print(json.dumps({"ready": False, "reason": "manual_verification_required", "inventory": inventory}))
+    except Exception:
+        print(json.dumps({"ready": False, "reason": "inventory_failed"}))
