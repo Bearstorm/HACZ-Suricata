@@ -84,6 +84,8 @@ def main():
             active = process is not None and process.poll() is None
             write_status(active, "process_running" if active else ("retry_wait" if reason == "ready" else reason),
                          active_interface if active else None)
+            if os.environ.get("HACZ_HEARTBEAT"):
+                Path(os.environ["HACZ_HEARTBEAT"]).write_text("alive")
             time.sleep(2)
     finally:
         stop(process)
