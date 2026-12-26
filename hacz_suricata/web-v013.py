@@ -57,7 +57,7 @@ def page(accept_language=""):
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
-            (t("Preview card (activate in app configuration)","Náhľad karty (aktivácia v konfigurácii aplikácie)"), net["selected"]),
+            (t("Selected card","Vybraná karta"), net["selected"]),
             (t("Rule diagnostics","Diagnostika pravidiel"), rules["rule_report_status"]),
             (t("Unique rules","Unikátne pravidlá"), rules["unique_rule_ids"]),
             (t("Total alerts","Incidenty celkom"), events.get("alerts_total")),
@@ -70,7 +70,7 @@ def page(accept_language=""):
             '<h1>HACZ Suricata IDS</h1><section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
             '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
-            +feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section></html>')
+            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section></html>')
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
