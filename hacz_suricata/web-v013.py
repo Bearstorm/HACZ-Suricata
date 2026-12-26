@@ -80,6 +80,14 @@ def page(accept_language=""):
             (t("Low severity","Nízka závažnosť"), events.get("alerts_low")),
             (t("Last alert","Posledný incident"), events.get("last_alert")),
             (t("MQTT integration","Integrácia MQTT"), t("Optional","Voliteľná"))]
+    history = runpy.run_path(str(HERE / "alert-history-v014.py"))["read"](ROOT)
+    headings = [t("Time","Čas"),t("Severity","Závažnosť"),t("Signature","Pravidlo"),"SID",t("Source IP","Zdrojová IP"),t("Destination IP","Cieľová IP")]
+    if history is None:
+        history_html = '<p>'+t("History unavailable","História nedostupná")+'</p>'
+    elif not history:
+        history_html = '<p>'+t("No recorded alerts","Žiadne zaznamenané incidenty")+'</p>'
+    else:
+        history_html = '<div style="overflow-x:auto"><table><thead><tr>'+''.join('<th>'+e(v)+'</th>' for v in headings)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+e(v)+'</td>' for v in row)+'</tr>' for row in history)+'</tbody></table></div>'
     table = "".join("<tr><th>"+e(k)+"</th><td>"+e(v)+"</td></tr>" for k,v in rows)
     return ('<!doctype html><html data-theme="'+theme+'" lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>HACZ Suricata</title><style>:root{color-scheme:light;--bg:#f4f6f8;--panel:#fff;--fg:#243447;--line:#cbd5e1;--input:#fff}html[data-theme=dark]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}@media(prefers-color-scheme:dark){html[data-theme=auto]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}}body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:var(--fg);background:var(--bg)}section{background:var(--panel);padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}td{overflow-wrap:anywhere}</style>'
@@ -87,7 +95,7 @@ def page(accept_language=""):
             '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
             '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
-            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section></html>')
+            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section></html>')
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
