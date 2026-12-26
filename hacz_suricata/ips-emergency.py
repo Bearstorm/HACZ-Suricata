@@ -13,7 +13,7 @@ def reload(socket):
     if json.loads(response).get("return")!="OK":
         raise RuntimeError("Reload not confirmed")
 
-def deactivate(source, config, candidate, socket, reloader=None):
+def apply_reviewed(source, approvals, config, candidate, socket, reloader=None):
     candidate=Path(candidate)
     reloader=reloader or reload
     with candidate.with_name(candidate.name+".lock").open("a") as lock:
@@ -21,7 +21,7 @@ def deactivate(source, config, candidate, socket, reloader=None):
         if not candidate.is_file():
             raise ValueError("Existing active rule file required")
         previous=candidate.read_bytes()
-        stage(source, {}, config, candidate)
+        _, stale = stage(source, approvals, config, candidate)
         try:
             reloader(socket)
         except Exception as error:
@@ -35,8 +35,12 @@ def deactivate(source, config, candidate, socket, reloader=None):
                 reloader(socket)
             except Exception as rollback_error:
                 raise RuntimeError("Rollback reload not confirmed; active policy unknown") from rollback_error
-            raise RuntimeError("Emergency deactivation failed; previous policy reloaded") from error
-        return "alert_rules_reloaded"
+            raise RuntimeError("Policy update failed; previous policy reloaded") from error
+        return stale
+
+def deactivate(source, config, candidate, socket, reloader=None):
+    apply_reviewed(source, {}, config, candidate, socket, reloader)
+    return "alert_rules_reloaded"
 
 if __name__=="__main__":
     import sys
