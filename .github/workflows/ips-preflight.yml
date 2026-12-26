@@ -27,3 +27,10 @@ jobs:
       - run: |
           docker build -t hacz-ips-feed hacz_suricata
           docker run --rm -v "$PWD:/work:ro" -w /work --entrypoint /bin/sh hacz-ips-feed hacz_suricata/ips-feed-test.sh
+  web-panel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker build -t hacz-ips-web hacz_suricata
+          docker run --rm -v "$PWD:/work:ro" --entrypoint python3 hacz-ips-web /work/hacz_suricata/ips-web-test.py
