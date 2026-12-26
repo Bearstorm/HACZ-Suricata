@@ -200,6 +200,7 @@ while True:
     try:
         with open("/data/status/status.json") as f:
             status = json.load(f)
+        status.update(runpy.run_path("/capture-status-v013.py")["read"]("/data"))
         status.update(event_status())
         status.update(health["database_check"]("/data/events/events.sqlite"))
         status.update(runpy.run_path("/storage-guard-v011.py")["storage_status"]("/data"))
