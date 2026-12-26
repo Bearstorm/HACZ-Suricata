@@ -1,26 +1,34 @@
 #!/bin/sh
 set -eu
 
-echo "HACZ Suricata IDS 0.13.0"
+echo "HACZ Suricata IDS 0.13.1"
 suricata -V
 
 mkdir -p /data/rules /data/logs /data/update /data/status
-rm -f /data/status/capture.json
+rm -f /data/status/capture.json /data/last_selftest
+
+python3 /watchdog-v011.py capture 90 python3 /live-capture-v013.py &
+python3 /watchdog-v011.py collector 600 python3 /collector-runtime-v011.py &
+
+python3 /watchdog-v011.py maintenance 4200 /maintenance-v013.sh &
+python3 /mqtt-optional-v013.py &
+python3 /watchdog-v011.py web 120 python3 /web-v013.py &
 
 if python3 /storage-guard-v011.py /data; then
 if [ ! -s /data/rules/suricata.rules ]; then
-    echo "Downloading detection rules"
-    /update-rules-v013.sh
+    echo "No cached rules; running in diagnostic mode until download succeeds"
 fi
 
+if [ -s /data/rules/suricata.rules ]; then
 
 echo "Testing persistent rules"
 python3 /diagnostic-budget-v011.py suricata -T \
     -c /etc/suricata/suricata.yaml \
     -S /data/rules/suricata.rules \
-    -l /data/logs
+    -l /data/logs || { echo "Cached rules failed validation"; rm -f /data/last_selftest; exit 1; }
 
-echo "Configuration test completed"
+fi
+echo "Persistent rule check completed (if available)"
 du -sh /data/rules /data/logs
 
 echo "Starting HACZ offline detection test"
@@ -41,7 +49,8 @@ if grep -q 'HACZ IDS SELFTEST' \
     date -Iseconds > /data/last_selftest
 else
     echo "HACZ SELFTEST FAILED"
-    exit 1
+    echo "Offline selftest failed; live capture remains disabled until verified"
+    rm -f /data/last_selftest
 fi
 
 
@@ -50,12 +59,6 @@ python3 /collector-v011-test.py
 else
     echo HACZ_STORAGE_PROTECTIVE_MODE
 fi
-python3 /watchdog-v011.py capture 90 python3 /live-capture-v013.py &
-python3 /watchdog-v011.py collector 600 python3 /collector-runtime-v011.py &
-
-python3 /watchdog-v011.py maintenance 4200 /maintenance-v013.sh &
-python3 /mqtt-optional-v013.py &
-python3 /watchdog-v011.py web 120 python3 /web-v013.py &
 
 while true; do
     if /update-rules-v013.sh; then
