@@ -1,5 +1,5 @@
 name: HACZ Suricata IDS
-version: "0.13.3"
+version: "0.14.0"
 slug: hacz_suricata
 description: Passive network intrusion detection
 arch:
