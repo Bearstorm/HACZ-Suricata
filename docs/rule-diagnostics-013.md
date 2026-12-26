@@ -15,3 +15,12 @@ Performance metrics: wall-clock seconds for download and diagnostics (excluding 
 
 ## Safety and rollout
 Diagnostic mode only. No live capture, host networking, inline blocking, or camera/network configuration changes. Existing 1 GiB log limit, 2 GiB database limit and free-space guard remain. Before live monitoring, separately verify capture architecture, permissions, mirror configuration, sustained resource load and rollback. Validate 0.13.0 in Home Assistant before proceeding. No live capture capability is claimed for this version.
+
+## Standalone interface and optional MQTT
+Open HACZ Suricata from the Home Assistant sidebar using Ingress. No public port or separate MQTT login is required. MQTT is optional; the local web interface and rule updater do not depend on it. The web UI supports automatic browser language (English fallback), English and Slovak. Explicit language preferences are persisted; MQTT entity labels use the preference at process startup and English in automatic mode. HA's native add-on configuration translations follow HA's own language.
+
+The interface selector lists physical Ethernet interfaces visible to the container. A single visible interface is selected automatically in auto mode; multiple interfaces require a choice. A one-card warning explains reduced network visibility. The existing isolated container may not see physical host cards; no live capture is possible until capture architecture is separately implemented and verified.
+
+Web feed preferences override the corresponding add-on configuration values for primary feed, additional feeds and interval. They are applied at the next scheduled update. ET Pro keys remain in Supervisor-managed options and are not copied to web preferences or displayed. Web choices are persisted under /data/status. The MQTT selector shares the same interface preference. Capture authorization is never modified by these controls.
+
+The HTTP regression tests use a test-only authorization override to exercise form handling without a Supervisor. Actual Ingress proxy authentication and host interface visibility must still be verified on HAOS. No live capture has been enabled.
