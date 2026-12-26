@@ -76,3 +76,5 @@ COPY live-capture-v013.py /live-capture-v013.py
 COPY capture-status-v013.py /capture-status-v013.py
 
 COPY capture-metrics-v014.py /capture-metrics-v014.py
+
+COPY alert-history-v014.py /alert-history-v014.py
