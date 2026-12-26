@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.3
+- Add persistent automatic (browser), light and dark appearance selection.
+- Style panels, tables and native form controls in both color schemes.
+- Automatic mode follows browser color preference, not the independent HA profile theme.
+
 ## 0.13.2
 - Use Supervisor-assigned dynamic Ingress port to avoid fixed port conflicts.
 
