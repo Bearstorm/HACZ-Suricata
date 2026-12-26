@@ -35,9 +35,18 @@ def load(path):
 
 def invoke(args, secret=None):
     # Never relay upstream output: URLs and errors can contain credentials.
-    subprocess.run(args, input=(secret + "\n") if secret else "", text=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   check=True, timeout=600)
+    stage = next((x for x in ("update-sources", "enable-source", "disable-source", "--offline") if x in args), "download")
+    source = next((x for x in args if x in EXTRA or x in ("et/open", "et/pro")), "combined")
+    try:
+        subprocess.run(args, input=(secret + "\n") if secret else "", text=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=True, timeout=600)
+    except subprocess.CalledProcessError as exc:
+        print(f"HACZ RULE STEP FAILED: {stage} source={source} exit={exc.returncode}", file=sys.stderr, flush=True)
+        raise
+    except subprocess.TimeoutExpired:
+        print(f"HACZ RULE STEP TIMEOUT: {stage} source={source}", file=sys.stderr, flush=True)
+        raise
 
 def download(selected, key, output, workspace, runner=invoke):
     # Fresh state prevents stale credentials, enabled sources and cached fallback.
@@ -99,8 +108,8 @@ def main():
             print("HACZ RULE SOURCE DOWNLOAD PASSED")
         else:
             raise ValueError("Unknown operation")
-    except Exception:
-        print("HACZ RULE SOURCE ERROR: check configuration or provider availability", file=sys.stderr)
+    except Exception as exc:
+        print(f"HACZ RULE SOURCE ERROR: {type(exc).__name__}; check configuration or provider availability", file=sys.stderr)
         return 1
     return 0
 
