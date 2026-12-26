@@ -57,6 +57,26 @@ jobs:
                   subprocess.run(["suricata","-T","-c","/etc/suricata/suricata.yaml","-S",str(rules),"-l",str(out)],check=True)
                   print("HACZ FREE FEED INTEGRATION PASSED", sources, flush=True)
           '
+      - name: Real offline-cache source diagnostics
+        run: |
+          docker run --rm --entrypoint python3 -v "$PWD:/src:ro" hacz-suricata:ci -c '
+          import runpy, tempfile, subprocess, hashlib
+          from pathlib import Path
+          m=runpy.run_path("/src/rule-sources-v013.py")
+          with tempfile.TemporaryDirectory() as d:
+              root=Path(d)
+              out=root/"out"; out.mkdir()
+              selected=["et/open", "oisf/trafficid", "abuse.ch/sslbl-blacklist", "abuse.ch/feodotracker"]
+              report=m["diagnostic_download"](selected, "", out, root)
+              rules=out/"suricata.rules"
+              assert set(report["sources"])==set(selected)
+              assert all(x["active_rules"]>0 for x in report["sources"].values())
+              assert report["combined"]["sha256"]==hashlib.sha256(rules.read_bytes()).hexdigest()
+              assert report["combined"]["active_rules"]>0
+              assert not list(root.glob("inventory-*"))
+              subprocess.run(["suricata","-T","-c","/etc/suricata/suricata.yaml","-S",str(rules),"-l",str(out)],check=True)
+              print("HACZ REAL CACHE DIAGNOSTICS PASSED", flush=True)
+          '
       - name: Missing license and offline update rollback
         run: |
           docker run --rm --network none --entrypoint /bin/sh -v "$PWD/update-rollback-v012-test.sh:/tmp/rollback-test.sh:ro" hacz-suricata:ci /tmp/rollback-test.sh
