@@ -60,3 +60,5 @@ COPY rule-status-v013.py /rule-status-v013.py
 COPY maintenance-v013.sh /maintenance-v013.sh
 COPY update-rules-v013.sh /update-rules-v013.sh
 RUN chmod +x /maintenance-v013.sh /update-rules-v013.sh
+
+COPY live-preflight-v013.py /live-preflight-v013.py
