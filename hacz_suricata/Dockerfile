@@ -71,3 +71,6 @@ COPY mqtt-optional-v013.py /mqtt-optional-v013.py
 COPY language-v013.py /language-v013.py
 
 COPY feed-settings-v013.py /feed-settings-v013.py
+
+COPY live-capture-v013.py /live-capture-v013.py
+COPY capture-status-v013.py /capture-status-v013.py
