@@ -1,0 +1,26 @@
+"""Offline candidate staging only; never reloads a running engine."""
+import os
+import runpy
+import subprocess
+import tempfile
+from pathlib import Path
+
+render = runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))["render"]
+
+def stage(source, approved, config, destination, validator=None):
+    source, config, destination = map(Path, (source, config, destination))
+    if source.resolve() == destination.resolve():
+        raise ValueError("Source and candidate must differ")
+    content = render(source.read_text(), approved)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        candidate = Path(tmp)/"candidate.rules"
+        candidate.write_text(content)
+        if validator is None:
+            subprocess.run(["suricata","-T","-c",str(config.resolve()),"-S",str(candidate),"-l",tmp],check=True,timeout=180)
+        else:
+            validator(candidate)
+        with candidate.open("rb") as handle:
+            os.fsync(handle.fileno())
+        os.replace(candidate,destination)
+    return destination
