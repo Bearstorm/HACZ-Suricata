@@ -68,11 +68,16 @@ def page(accept_language=""):
             (t("Kernel packets (current run)","Pakety jadra (aktuálny beh)"), metrics.get("packets")),
             (t("Kernel drops","Stratené pakety"), metrics.get("drops")),
             (t("Drop ratio (%)","Strata paketov (%)"), metrics.get("drop_percent")),
+            (t("Packets per second","Pakety za sekundu"), metrics.get("packets_per_second")),
+            (t("Decoded traffic (Mbit/s)","Dekódovaná prevádzka (Mbit/s)"), metrics.get("decoded_mbps")),
+            (t("Capture quality","Kvalita zberu"), t("Elevated packet loss","Zvýšená strata paketov") if (metrics.get("drop_percent") or 0) >= 1 else t("Below 1% loss","Strata pod 1 %") if metrics.get("drop_percent") is not None else None),
             (t("Last sample","Posledná vzorka"), metrics.get("timestamp")),
             (t("Rule diagnostics","Diagnostika pravidiel"), rules["rule_report_status"]),
             (t("Unique rules","Unikátne pravidlá"), rules["unique_rule_ids"]),
             (t("Total alerts","Incidenty celkom"), events.get("alerts_total")),
             (t("High severity","Vysoká závažnosť"), events.get("alerts_high")),
+            (t("Medium severity","Stredná závažnosť"), events.get("alerts_medium")),
+            (t("Low severity","Nízka závažnosť"), events.get("alerts_low")),
             (t("Last alert","Posledný incident"), events.get("last_alert")),
             (t("MQTT integration","Integrácia MQTT"), t("Optional","Voliteľná"))]
     table = "".join("<tr><th>"+e(k)+"</th><td>"+e(v)+"</td></tr>" for k,v in rows)
