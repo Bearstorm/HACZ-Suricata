@@ -45,6 +45,12 @@ def page(accept_language=""):
         return slovak if sk else en
     def e(value):
         return html.escape(str(value if value is not None else "—"), quote=True)
+    try:
+        ips_inventory = runpy.run_path(str(HERE / "opt/hacz-ips/ips-inventory.py"))["inventory"]()
+        ips_rows = "".join("<tr><td>"+e(name)+"</td><td>"+e(item["mtu"])+"</td><td>"+e(t("Unverified","Neoverené"))+"</td></tr>" for name,item in sorted(ips_inventory.items()) if item["physical"])
+        ips_html = "<table><tr><th>"+t("Interface","Rozhranie")+"</th><th>MTU</th><th>"+t("IPS approval","Schválenie IPS")+"</th></tr>"+ips_rows+"</table>"
+    except Exception:
+        ips_html = "<p>"+t("Inventory unavailable","Diagnostika nedostupná")+"</p>"
     net = preflight["check"](dict(opts, capture_interface=sel.read()))
     status = load(ROOT / "status/status.json")
     capture = runpy.run_path(str(HERE / "capture-status-v013.py"))["read"](ROOT)
@@ -95,7 +101,7 @@ def page(accept_language=""):
             '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
             '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
-            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("Experimental IPS","Experimentálne IPS")+'</h2><p>'+t("Passive IDS remains active according to existing settings. Inline activation is not available in this build.","Pasívne IDS zostáva podľa existujúcich nastavení. Aktivácia inline IPS v tejto zostave nie je dostupná.")+'</p></section></html>')
+            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("Experimental IPS","Experimentálne IPS")+'</h2><p>'+t("Passive IDS remains active according to existing settings. Inline activation is not available in this build.","Pasívne IDS zostáva podľa existujúcich nastavení. Aktivácia inline IPS v tejto zostave nie je dostupná.")+'</p>'+ips_html+'</section></html>')
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
