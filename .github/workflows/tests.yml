@@ -130,7 +130,7 @@ jobs:
           trap 'docker logs hacz-offline-start 2>&1 || true; docker rm -f hacz-offline-start >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 30); do
             test "$(docker inspect -f '{{.State.Running}}' hacz-offline-start)" = true
-            if docker exec hacz-offline-start python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",8099),2); s.close()' && docker logs hacz-offline-start 2>&1 | grep -q 'HACZ RULE UPDATE FAILED'; then
+            if docker exec hacz-offline-start python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",62099),2); s.close()' && docker logs hacz-offline-start 2>&1 | grep -q 'HACZ RULE UPDATE FAILED'; then
               echo HACZ_OFFLINE_START_PASSED
               exit 0
             fi
