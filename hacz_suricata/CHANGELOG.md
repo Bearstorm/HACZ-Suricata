@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.13.2
+- Use Supervisor-assigned dynamic Ingress port to avoid fixed port conflicts.
+
 ## 0.13.1
 - Start diagnostic services before fetching rules on clean installations.
 - Retry failed downloads without exiting the app.
