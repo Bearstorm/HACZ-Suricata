@@ -4,6 +4,7 @@ import os
 import time
 import http.client
 import socket
+import queue
 import paho.mqtt.client as mqtt
 from event_status import event_status
 rule_status_module = runpy.run_path("/rule-status-v013.py")
@@ -49,6 +50,23 @@ client.reconnect_delay_set(min_delay=1,max_delay=60)
 client.connect(
     broker["host"], int(broker["port"]), 60
 )
+selection_commands = queue.Queue(maxsize=32)
+selection_topic = BASE + "/interface/set"
+
+def on_connect(client, userdata, flags, reason_code, properties):
+    if not reason_code.is_failure:
+        client.subscribe(selection_topic, qos=1)
+
+def on_message(client, userdata, message):
+    if message.topic != selection_topic or message.retain or len(message.payload) > 64:
+        return
+    try:
+        selection_commands.put_nowait(message.payload.decode("utf-8"))
+    except (UnicodeError, queue.Full):
+        pass
+
+client.on_connect = on_connect
+client.on_message = on_message
 client.loop_start()
 
 def publish_checked(topic,payload,**kwargs):
@@ -110,6 +128,37 @@ english_names = {"mode":"Operating mode","version":"Add-on version","suricata_ve
 if options.get("language", "en") != "sk":
     sensors = {key: english_names[key] for key in sensors}
 
+selection_module = runpy.run_path("/interface-selection-v013.py")
+selection = selection_module["Selection"]("/data/status/interface-selection", options.get("capture_interface", "auto"))
+select_config_topic = "homeassistant/select/hacz_suricata/network_interface/config"
+select_state_topic = BASE + "/interface/state"
+last_choices = None
+
+def update_selection():
+    global last_choices
+    network = preflight["check"](options)
+    cards = network["interfaces"]
+    while True:
+        try:
+            value = selection_commands.get_nowait()
+        except queue.Empty:
+            break
+        selection.save(value, cards)
+    choices = selection.choices(cards)
+    if choices != last_choices:
+        config = {
+            "name": "Výber sieťovej karty" if options.get("language") == "sk" else "Network interface selection",
+            "unique_id": "hacz_suricata_network_interface_select",
+            "command_topic": selection_topic, "state_topic": select_state_topic,
+            "availability_topic": BASE + "/availability",
+            "options": choices, "device": device, "qos": 1, "retain": False
+        }
+        publish_checked(select_config_topic, json.dumps(config), qos=1, retain=True)
+        last_choices = choices
+    chosen = selection.read()
+    publish_checked(select_state_topic, chosen if chosen in choices else "", qos=1, retain=True)
+    return preflight["check"](dict(options, capture_interface=chosen))
+
 for key, name in sensors.items():
     config = {
         "name": name,
@@ -161,7 +210,7 @@ while True:
             )
 
         status.update(rule_status.read("/data/rules"))
-        network = preflight["check"](options)
+        network = update_selection()
         status.update(capture_interface=network["selected"], capture_warning=network["warning"], capture_selection_status=network["reason"], available_interfaces=network["interfaces"])
         status["last_rule_update"] = read(
             "/data/last_update"
