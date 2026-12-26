@@ -13,6 +13,8 @@ HERE = Path(__file__).parent
 preflight = runpy.run_path(str(HERE / "live-preflight-v013.py"))
 Selection = runpy.run_path(str(HERE / "interface-selection-v013.py"))["Selection"]
 TOKEN = secrets.token_urlsafe(32)
+feeds = runpy.run_path(str(HERE / "feed-settings-v013.py"))
+validate_feeds = runpy.run_path(str(HERE / "rule-sources-v013.py"))["options"]
 resolve_language = runpy.run_path(str(HERE / "language-v013.py"))["resolve"]
 
 def load(path):
@@ -23,7 +25,7 @@ def load(path):
         return {}
 
 def settings(accept_language=""):
-    opts = load(ROOT / "options.json")
+    opts = feeds["effective"](ROOT / "options.json")
     lang = Selection(ROOT / "status/language", opts.get("language", "auto")).read()
     opts["language_preference"] = lang if lang in ("auto", "en", "sk") else "auto"
     opts["language"] = resolve_language(opts["language_preference"], accept_language)
@@ -45,6 +47,10 @@ def page(accept_language=""):
     if sel.read() not in choices:
         choices.append(sel.read())
     options = "".join('<option value="'+e(c)+'"'+(" selected" if c==sel.read() else "")+'>'+e(t("Automatic","Automaticky") if c=="auto" else c)+'</option>' for c in choices)
+    primary = "".join('<option value="'+e(v)+'"'+(" selected" if opts.get("rule_feed","et/open")==v else "")+'>'+e(v)+'</option>' for v in ("et/open","et/pro"))
+    extras = "".join('<label><input type="checkbox" name="extra" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
+    interval = opts.get("update_interval_hours",24)
+    feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
     rows = [(t("Version","Verzia"), status.get("version","0.13.0")),
             (t("Live monitoring","Živé monitorovanie"), t("Off — diagnostic only","Vypnuté — iba diagnostika")),
             (t("Selected card","Vybraná karta"), net["selected"]),
@@ -60,7 +66,7 @@ def page(accept_language=""):
             '<h1>HACZ Suricata IDS</h1><section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
             '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
-            '<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section></html>')
+            +feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section></html>')
 
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
@@ -90,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length","0"))
             if not 0 < n <= 2048:
                 return self.send(400,"Invalid request")
-            form = parse_qs(self.rfile.read(n).decode("utf-8"), max_num_fields=4)
+            form = parse_qs(self.rfile.read(n).decode("utf-8"), max_num_fields=10)
             if not secrets.compare_digest(form.get("token",[""])[0],TOKEN):
                 return self.send(403,"Forbidden")
             opts, sel = settings()
@@ -99,6 +105,9 @@ class Handler(BaseHTTPRequestHandler):
             cards = preflight["check"](opts)["interfaces"]
             if lang not in ("auto","en","sk") or (card not in sel.choices(cards) and card != sel.read()):
                 return self.send(400,"Invalid selection")
+            values = {"rule_feed": form.get("feed",[""])[0], "additional_sources": form.get("extra",[]), "update_interval_hours": int(form.get("interval",[""])[0])}
+            validate_feeds(dict(opts, **values))
+            feeds["save"](ROOT / "options.json", values, validate_feeds)
             if card != sel.read() and not sel.save(card,cards):
                 return self.send(400,"Invalid interface")
             Selection(ROOT / "status/language","auto").save(lang,["en","sk"])
