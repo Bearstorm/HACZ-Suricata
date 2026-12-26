@@ -52,7 +52,8 @@ fi
 python3 /watchdog-v011.py collector 600 python3 /collector-runtime-v011.py &
 
 python3 /watchdog-v011.py maintenance 4200 /maintenance-v013.sh &
-python3 /watchdog-v011.py mqtt 900 python3 /mqtt-status.py &
+python3 /mqtt-optional-v013.py &
+python3 /web-v013.py &
 
 while true; do
     if /update-rules-v013.sh; then
