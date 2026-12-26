@@ -6,7 +6,7 @@ from pathlib import Path
 stage=runpy.run_path(str(Path(__file__).with_name("ips-rule-stage.py")))["stage"]
 
 def deactivate(source, config, candidate, socket):
-    stage(source, [], config, candidate)
+    stage(source, {}, config, candidate)
     response=subprocess.check_output(["suricatasc","-c","reload-rules",str(socket)],text=True,timeout=180)
     if json.loads(response).get("return")!="OK":
         raise RuntimeError("Reload not confirmed; active policy unknown")
