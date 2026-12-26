@@ -30,3 +30,24 @@ def render(source, approved_sids):
     if not approved <= seen:
         raise ValueError("Approved SID not present")
     return "\n".join(result) + "\n"
+
+def fingerprint(rule):
+    import hashlib
+    return hashlib.sha256(rule.strip().encode("utf-8")).hexdigest()
+
+def render_reviewed(source, approvals):
+    """Only exact reviewed rule text may be promoted to drop."""
+    if not isinstance(approvals, dict):
+        raise ValueError("Approval mapping required")
+    if any(type(s) is not int or s <= 0 or not isinstance(h,str) or not re.fullmatch(r"[0-9a-f]{64}",h) for s,h in approvals.items()):
+        raise ValueError("Invalid reviewed approval")
+    matched=set()
+    for line in source.splitlines():
+        stripped=line.strip()
+        if not stripped or stripped.startswith("#"): continue
+        ids=SID.findall(stripped)
+        if len(ids)==1:
+            sid=int(ids[0])
+            if sid in approvals and fingerprint(stripped)==approvals[sid]:
+                matched.add(sid)
+    return render(source,matched), sorted(set(approvals)-matched)
