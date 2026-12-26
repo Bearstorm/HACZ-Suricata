@@ -113,7 +113,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/hacz-live"
           chmod 777 "$RUNNER_TEMP/hacz-live"
           echo 'alert icmp any any -> any any (msg:"HACZ LIVE CI"; itype:8; sid:9900001; rev:1;)' > "$RUNNER_TEMP/hacz-live/test.rules"
-          docker run -d --name hacz-live-ci --network host --cap-add NET_ADMIN --cap-add NET_RAW -v "$RUNNER_TEMP/hacz-live:/test" --entrypoint suricata hacz-suricata:ci -c /etc/suricata/suricata.yaml -S /test/test.rules -l /test --af-packet=haczcap0 --set af-packet.0.copy-mode=none
+          docker run -d --name hacz-live-ci --network host --cap-add NET_ADMIN --cap-add NET_RAW -v "$RUNNER_TEMP/hacz-live:/test" --entrypoint suricata hacz-suricata:ci -c /etc/suricata/suricata.yaml -S /test/test.rules -l /test --af-packet=haczcap0 --set af-packet.0.copy-mode=none --set af-packet.0.use-mmap=yes --set af-packet.0.tpacket-v3=yes --set af-packet.1.use-mmap=yes --set af-packet.1.tpacket-v3=yes
           trap 'docker logs hacz-live-ci 2>&1 || true; docker rm -f hacz-live-ci >/dev/null 2>&1 || true; sudo ip link del haczcap0 2>/dev/null || true; sudo ip netns del hacz-ci 2>/dev/null || true' EXIT
           for i in $(seq 1 30); do
             sudo ip netns exec hacz-ci ping -c 1 -W 1 192.0.2.1 || true
