@@ -9,3 +9,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 hacz_suricata/ips-preflight-test.py
+      - run: python3 hacz_suricata/ips-inline-config-test.py
