@@ -3,16 +3,17 @@ import json
 import subprocess
 from pathlib import Path
 
-def inventory():
+def inventory(ip_reader=None, sys_root=Path("/sys/class/net")):
     def ip(*args):
         return json.loads(subprocess.check_output(["ip","-j",*args],text=True,timeout=10))
+    ip = ip_reader or ip
     links=ip("link","show")
     addresses=ip("address","show")
     routes=ip("-4","route","show","table","all")+ip("-6","route","show","table","all")
     result={}
     for link in links:
         name=link["ifname"]
-        p=Path("/sys/class/net")/name
+        p=sys_root/name
         result[name]={
             "physical":(p/"device").exists() and link.get("link_type")=="ether",
             "carrier": "LOWER_UP" in link.get("flags",[]),
