@@ -1,7 +1,7 @@
 configuration:
   language:
     name: "Jazyk"
-    description: "Angličtina (en) alebo slovenčina (sk). Po zmene reštartuj doplnok."
+    description: "Automaticky (prehliadač pre web, angličtina pre MQTT), angličtina alebo slovenčina. Pre zmenu názvov MQTT reštartuj doplnok."
   capture_interface:
     name: "Sieťové rozhranie"
     description: "Auto vyberie jedinú viditeľnú fyzickú kartu. Pri viacerých kartách zadaj jeden zo zistených názvov."
