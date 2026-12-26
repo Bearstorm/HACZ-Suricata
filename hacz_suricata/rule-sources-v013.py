@@ -49,27 +49,35 @@ def download(selected, key, output, workspace, runner=invoke):
             raise RuntimeError("Empty ruleset")
 
 def diagnostic_download(selected, key, output, workspace, runner=invoke):
-    """Measure each source independently, then build the actual combined ruleset.
-
-    Counts are enabled rules in standalone updater output, not raw provider
-    totals. Independent downloads can observe different provider snapshots.
-    """
+    """Download together once, then measure each source from the same cache."""
     diagnostics = runpy.run_path(str(Path(__file__).with_name("rule-diagnostics-v013.py")))
     output = Path(output)
     with tempfile.TemporaryDirectory(prefix="inventory-", dir=workspace) as tmp:
         root = Path(tmp)
+        cmd = ["suricata-update", "--data-dir", tmp]
+        runner(cmd + ["update-sources"])
+        for name in selected:
+            runner(cmd + ["enable-source", name], key if name == "et/pro" else None)
+        runner(cmd + ["--output", str(output), "--no-test"])
+        combined, _ = diagnostics["inventory"](output / "suricata.rules")
+        if not combined["active_rules"]:
+            raise RuntimeError("Empty ruleset")
         paths = {}
         for index, name in enumerate(selected):
-            target = root / str(index)
+            for other in selected:
+                if other != name:
+                    runner(cmd + ["disable-source", other])
+            target = root / ("source-" + str(index))
             target.mkdir()
-            download([name], key if name == "et/pro" else "", target, workspace, runner)
+            runner(cmd + ["--offline", "--output", str(target), "--no-test"])
             paths[name] = target / "suricata.rules"
+            for other in selected:
+                if other != name:
+                    runner(cmd + ["enable-source", other], key if other == "et/pro" else None)
         sources = diagnostics["compare_sources"](paths)
-        download(selected, key, output, workspace, runner)
-        combined, _ = diagnostics["inventory"](output / "suricata.rules")
         report = {"schema": 1, "measured_at": datetime.now(timezone.utc).isoformat(),
                   "sources": sources, "combined": combined,
-                  "count_basis": "standalone_enabled_output"}
+                  "count_basis": "offline_standalone_enabled_output"}
         (output / "rule-diagnostics.json").write_text(json.dumps(report), encoding="utf-8")
     return report
 
