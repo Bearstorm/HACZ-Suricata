@@ -69,3 +69,5 @@ COPY web-v013.py /web-v013.py
 COPY mqtt-optional-v013.py /mqtt-optional-v013.py
 
 COPY language-v013.py /language-v013.py
+
+COPY feed-settings-v013.py /feed-settings-v013.py
