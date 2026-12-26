@@ -13,7 +13,7 @@ ingress_port: 8099
 panel_icon: mdi:shield-search
 panel_title: HACZ Suricata
 options:
-  language: en
+  language: auto
   capture_interface: auto
   live_capture: false
   rule_feed: et/open
@@ -21,7 +21,7 @@ options:
   update_interval_hours: 24
   et_pro_key: ""
 schema:
-  language: list(en|sk)
+  language: list(auto|en|sk)
   capture_interface: str
   live_capture: bool
   rule_feed: list(et/open|et/pro)
