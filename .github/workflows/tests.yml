@@ -31,6 +31,8 @@ jobs:
         run: python3 rule-diagnostics-v013-test.py
       - name: Rule source diagnostics tests
         run: python3 rule-sources-v013-test.py
+      - name: Diagnostic report integrity tests
+        run: python3 rule-status-v013-test.py
       - name: Build add-on image
         run: docker build -t hacz-suricata:ci .
       - name: Offline Suricata detection test
@@ -59,10 +61,10 @@ jobs:
           '
       - name: Real offline-cache source diagnostics
         run: |
-          docker run --rm --entrypoint python3 -v "$PWD:/src:ro" hacz-suricata:ci -c '
+          docker run --rm --entrypoint python3 hacz-suricata:ci -c '
           import runpy, tempfile, subprocess, hashlib
           from pathlib import Path
-          m=runpy.run_path("/src/rule-sources-v013.py")
+          m=runpy.run_path("/rule-sources-v013.py")
           with tempfile.TemporaryDirectory() as d:
               root=Path(d)
               out=root/"out"; out.mkdir()
@@ -80,3 +82,6 @@ jobs:
       - name: Missing license and offline update rollback
         run: |
           docker run --rm --network none --entrypoint /bin/sh -v "$PWD/update-rollback-v012-test.sh:/tmp/rollback-test.sh:ro" hacz-suricata:ci /tmp/rollback-test.sh
+      - name: Version 0.13 update rollback
+        run: |
+          docker run --rm --network none --entrypoint /bin/sh -v "$PWD/update-rollback-v013-test.sh:/tmp/rollback-test.sh:ro" hacz-suricata:ci /tmp/rollback-test.sh
