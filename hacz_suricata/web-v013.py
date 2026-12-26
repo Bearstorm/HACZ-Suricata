@@ -5,6 +5,7 @@ import os
 import runpy
 import secrets
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -69,6 +70,9 @@ def page(accept_language=""):
             +feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section></html>')
 
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(10)
     def allowed(self):
         return self.client_address[0] == "172.30.32.2"
     def send(self, code, body):
@@ -86,17 +90,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403,"Forbidden")
         if self.path != "/":
             return self.send(404,"Not found")
-        self.send(200,page(self.headers.get("Accept-Language","")))
+        try:
+            self.send(200,page(self.headers.get("Accept-Language","")))
+        except (OSError, ValueError, TypeError, KeyError):
+            self.send(503,"Configuration unavailable / Konfigurácia nedostupná")
     def do_POST(self):
         if not self.allowed():
             return self.send(403,"Forbidden")
         if self.path != "/":
             return self.send(404,"Not found")
         try:
+            if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                return self.send(415,"Unsupported content type")
             n = int(self.headers.get("Content-Length","0"))
             if not 0 < n <= 2048:
                 return self.send(400,"Invalid request")
             form = parse_qs(self.rfile.read(n).decode("utf-8"), max_num_fields=10)
+            if set(form) - {"token","language","interface","feed","extra","interval"} or any(len(v)!=1 for k,v in form.items() if k!="extra"):
+                return self.send(400,"Invalid fields")
             if not secrets.compare_digest(form.get("token",[""])[0],TOKEN):
                 return self.send(403,"Forbidden")
             opts, sel = settings()
@@ -120,4 +131,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 if __name__ == "__main__":
-    HTTPServer(("0.0.0.0",8099),Handler).serve_forever()
+    server = HTTPServer(("0.0.0.0",8099),Handler)
+    server.timeout = 2
+    while True:
+        server.handle_request()
+        if os.environ.get("HACZ_HEARTBEAT"):
+            Path(os.environ["HACZ_HEARTBEAT"]).write_text("alive")
