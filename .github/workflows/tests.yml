@@ -33,6 +33,8 @@ jobs:
         run: python3 rule-sources-v013-test.py
       - name: Diagnostic report integrity tests
         run: python3 rule-status-v013-test.py
+      - name: Network interface selection tests
+        run: python3 live-preflight-v013-test.py
       - name: Build add-on image
         run: docker build -t hacz-suricata:ci .
       - name: Offline Suricata detection test
