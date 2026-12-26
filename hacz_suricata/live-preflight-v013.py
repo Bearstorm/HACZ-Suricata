@@ -53,7 +53,11 @@ def check(options, sysnet=Path("/sys/class/net")):
     except OSError:
         result["reason"] = "link_unavailable"
         return result
-    result["reason"] = "capture_not_implemented"
+    if options.get("capture_interface", "auto") == "auto":
+        result["reason"] = "explicit_interface_required"
+        return result
+    result["ready"] = True
+    result["reason"] = "ready"
     return result
 
 if __name__ == "__main__":
