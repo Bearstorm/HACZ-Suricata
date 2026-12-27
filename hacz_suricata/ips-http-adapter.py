@@ -9,7 +9,7 @@ dispatch=runpy.run_path(str(Path(__file__).with_name("ips-http-dispatch.py")))["
 def handle(control, *, method, peer, headers, body, expected_csrf, trusted_supervisor=False):
     if method!="POST":
         return 405
-    if headers.get_content_type()!="application/x-www-form-urlencoded":
+    if len(headers.get_all("Content-Type",[]))!=1 or headers.get_content_type()!="application/x-www-form-urlencoded":
         return 415
     if not isinstance(body,bytes) or not 0<len(body)<=1024:
         return 400
@@ -36,7 +36,7 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
     identity=principal(peer,headers,trusted_supervisor=trusted_supervisor)
     if not identity or identity.get("admin") is not True:
         return 403
-    if headers.get_content_type()!="application/x-www-form-urlencoded":
+    if len(headers.get_all("Content-Type",[]))!=1 or headers.get_content_type()!="application/x-www-form-urlencoded":
         return 415
     if not isinstance(body,bytes) or not 0<len(body)<=16384:
         return 400
@@ -49,7 +49,7 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
         approvals={}
         for value in fields.get("rule",[]):
             match=re.fullmatch(r"([1-9][0-9]{0,9}):([a-f0-9]{64})",value)
-            if not match or int(match[1]) in approvals:
+            if not match or int(match[1])>4294967295 or int(match[1]) in approvals:
                 return 400
             approvals[int(match[1])]=match[2]
         control.apply_approvals(approvals)
