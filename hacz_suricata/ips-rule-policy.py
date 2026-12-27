@@ -109,3 +109,24 @@ def validate_exceptions(entries):
         seen.add(key)
         result.append(dict(kind=kind,ip=str(ip),sid=sid,reason=reason.strip()))
     return result
+
+def exception_catalog(source, entries):
+    """Resolve reviewed host exceptions against the current rule snapshot.
+    This is a read-only plan; no engine or network changes occur here.
+    """
+    entries=validate_exceptions(entries)
+    wanted={entry["sid"] for entry in entries if entry["kind"]=="rule_ip"}
+    found={}
+    for line in source.splitlines():
+        stripped=line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        ids=SID.findall(stripped)
+        if len(ids)==1 and int(ids[0]) in wanted:
+            sid=int(ids[0])
+            if sid in found:
+                raise ValueError("Duplicate exception SID in source")
+            found[sid]=fingerprint(stripped)
+    if wanted-set(found):
+        raise ValueError("Exception SID missing from snapshot")
+    return [dict(entry, fingerprint=found.get(entry["sid"])) for entry in entries]
