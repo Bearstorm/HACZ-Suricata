@@ -82,4 +82,64 @@ class ProcessTests(unittest.TestCase):
             finally:
                 second.stop()
 
+    def test_candidate_validation_under_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            config=directory/"config.yaml"
+            rules=directory/"test.rules"
+            config.write_text("config")
+            rules.write_text("rules")
+            lock=directory/"owner.lock"
+            contender=Controller(lock_path=lock)
+            spawn=Mock(return_value=Mock(poll=Mock(return_value=0)))
+            controller=Controller(spawn=spawn,lock_path=lock)
+            def runner(*args,**kwargs):
+                with self.assertRaises(BlockingIOError):
+                    contender.start(["test"],validated=True)
+                self.assertEqual(args[0][0:2],["suricata","-T"])
+                self.assertTrue(kwargs["check"])
+            result=controller.start_candidate(config,rules,directory,runner=runner)
+            self.assertEqual(result["state"],"exited")
+            self.assertEqual(spawn.call_args.args[0],["suricata","--af-packet","-c",str(config),"-S",str(rules),"-l",str(directory)])
+
+    def test_candidate_validation_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            config=directory/"config.yaml"
+            rules=directory/"test.rules"
+            config.write_text("config")
+            rules.write_text("rules")
+            lock=directory/"owner.lock"
+            spawn=Mock()
+            controller=Controller(spawn=spawn,lock_path=lock)
+            runner=Mock(side_effect=subprocess.CalledProcessError(1,"suricata"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                controller.start_candidate(config,rules,directory,runner=runner)
+            spawn.assert_not_called()
+            self.assertEqual(controller.status()["state"],"stopped")
+            contender=Controller(lock_path=lock)
+            try:
+                contender.start([sys.executable,"-c","import time; time.sleep(60)"],validated=True)
+            finally:
+                contender.stop()
+
+    def test_candidate_refuses_changed_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            config=directory/"config.yaml"
+            rules=directory/"test.rules"
+            config.write_text("config")
+            rules.write_text("rules")
+            spawn=Mock()
+            controller=Controller(spawn=spawn,lock_path=directory/"owner.lock")
+            def runner(*args,**kwargs):
+                rules.write_text("changed")
+            with self.assertRaises(RuntimeError):
+                controller.start_candidate(config,rules,directory,runner=runner)
+            spawn.assert_not_called()
+
+    def test_candidate_requires_ownership(self):
+        with self.assertRaises(RuntimeError):
+            Controller().start_candidate("config","rules","directory")
+
 if __name__=="__main__": unittest.main()
