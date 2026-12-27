@@ -26,15 +26,20 @@ def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
             offset=0
         stream.seek(offset)
         events=[]
+        skipping=prior.get("skipping") is True and prior.get("identity")==identity and offset==prior.get("offset")
+        skipped=0
         remaining=batch_bytes
         while remaining>=65537 and len(events)<200:
             pos=stream.tell()
             line=stream.readline(min(remaining,65537))
             if not line:
                 break
+            if skipping or len(line)==65537:
+                if not skipping: skipped+=1
+                skipping=not line.endswith(b"\n")
+                remaining-=len(line)
+                continue
             if not line.endswith(b"\n"):
-                if len(line)==65537:
-                    raise ValueError("Oversized EVE record")
                 stream.seek(pos)
                 break
             remaining-=len(line)
@@ -52,10 +57,10 @@ def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
     fd,name=tempfile.mkstemp(prefix=".cursor-",dir=cursor.parent)
     try:
         with os.fdopen(fd,"w") as out:
-            json.dump({"identity":identity,"offset":offset},out)
+            json.dump({"identity":identity,"offset":offset,"skipping":skipping},out)
             out.flush()
             os.fsync(out.fileno())
         os.replace(name,cursor)
     finally:
         if os.path.exists(name): os.unlink(name)
-    return {"state":"ok","events":len(events)}
+    return {"state":"ok","events":len(events),"oversized":skipped,"skipping":skipping,"offset":offset}
