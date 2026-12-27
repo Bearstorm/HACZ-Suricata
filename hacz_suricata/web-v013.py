@@ -29,6 +29,63 @@ def load(path):
     except (OSError, ValueError):
         return {}
 
+def audit_ips(root, actor, action, result, before=None, after=None):
+    """Bounded local audit, never block emergency actions on storage errors."""
+    import datetime
+    import stat
+    import shutil
+    path=Path(root)/"status/ips-audit.jsonl"
+    try:
+        if shutil.disk_usage(root).free<5*1024**3:
+            return False
+        path.parent.mkdir(parents=True,exist_ok=True)
+        record={"time":datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "actor":actor,"action":action,"result":result,
+                "before":before,"after":after}
+        raw=(json.dumps(record,ensure_ascii=True,separators=(",",":"))+"\n").encode()
+        if len(raw)>4096:
+            return False
+        fd=os.open(path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+        try:
+            info=os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                return False
+            if info.st_size+len(raw)>1024*1024:
+                os.close(fd)
+                fd=None
+                os.replace(path,path.with_suffix(".previous"))
+                fd=os.open(path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+            os.write(fd,raw)
+        finally:
+            if fd is not None:
+                os.close(fd)
+        return True
+    except OSError:
+        return False
+
+def audit_view(root):
+    path=Path(root)/"status/ips-audit.jsonl"
+    rows=[]
+    for item in (path,path.with_suffix(".previous")):
+        try:
+            if item.is_symlink() or not item.is_file() or item.stat().st_size>1024*1024:
+                continue
+            for line in reversed(item.read_text().splitlines()):
+                try:
+                    row=json.loads(line)
+                    if isinstance(row,dict):
+                        rows.append(row)
+                except ValueError:
+                    continue
+                if len(rows)>=50:
+                    break
+        except (OSError,UnicodeError):
+            continue
+        if len(rows)>=50:
+            break
+    e=lambda value:html.escape(str(value),quote=True)
+    return "<h3>Audit IPS</h3><p>Posledných 50 zásahov / Last 50 actions</p><table><tr><th>Time</th><th>Admin ID</th><th>Action</th><th>HTTP</th></tr>"+"".join("<tr>"+"".join("<td>"+e(row.get(k,""))+"</td>" for k in ("time","actor","action","result"))+"</tr>" for row in rows)+"</table>"
+
 def settings(accept_language=""):
     opts = feeds["effective"](ROOT / "options.json")
     lang = Selection(ROOT / "status/language", opts.get("language", "auto")).read()
@@ -184,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
                 result+=panel["render_catalog"](catalog(source.read_text(),rule_query),status["approved_rules"],token,rule_query,revision=status["policy_revision"])
             except (OSError,ValueError,TypeError):
                 result+="<p>Rule catalog unavailable / Katalóg pravidiel nedostupný</p>"
-        return result
+        return result+audit_view(ROOT)
     def ips_post(self, approvals=False, preview=False):
         identity, token = self.ips_context()
         if not identity:
@@ -220,10 +277,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(409,"Policy changed; reload and review again")
             except OSError:
                 return self.send(503,"Rule snapshot unavailable")
+        before=self.ips_control.status().get("policy_state")
         code=adapter["handle_approvals" if approvals else "handle"](
             self.ips_control, method="POST", peer=self.client_address[0],
             headers=self.headers, body=body, expected_csrf=token, trusted_supervisor=True,
             **({"require_revision":True,"require_seal":True,"seal_key":self.ips_preview_key} if approvals else {}))
+        action="apply_policy" if approvals else "control"
+        if not approvals:
+            try:
+                value=parse_qs(body.decode("utf-8"),max_num_fields=3).get("action",[""])[0]
+                if value in ("start","stop","deactivate","acknowledge"):
+                    action=value
+            except (ValueError,UnicodeError):
+                pass
+        after=self.ips_control.status().get("policy_state")
+        if not audit_ips(ROOT,identity["id"],action,code,before,after):
+            print("IPS audit unavailable",flush=True)
         if code==204:
             self.send_response(303)
             self.send_header("Location","../#ips")
