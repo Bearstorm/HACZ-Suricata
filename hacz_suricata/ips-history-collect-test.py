@@ -28,4 +28,18 @@ class Tests(unittest.TestCase):
             self.assertEqual(sum(r["events"] for r in results),1)
             self.assertEqual(len(m["store"]["read"](db,ip="2001:db8::1")),1)
             self.assertFalse(results[-1]["skipping"])
+    def test_worker_lock_and_invalid(self):
+        import fcntl
+        service=runpy.run_path(str(Path(__file__).with_name("ips-history-service.py")))
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp); state=p/"state"; state.mkdir()
+            (p/"eve.json").write_text("invalid json\n")
+            with (state/"collector.lock").open("a") as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                self.assertEqual(service["tick"](p,state,min_free=0)["state"],"collector_busy")
+                self.assertFalse((state/"cursor.json").exists())
+            result=service["tick"](p,state,min_free=0)
+            self.assertEqual(result["state"],"ok")
+            self.assertEqual(result["invalid"],1)
+            self.assertEqual(service["tick"](p,state,min_free=0)["invalid"],0)
 if __name__=="__main__": unittest.main()
