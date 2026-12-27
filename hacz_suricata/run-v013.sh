@@ -13,7 +13,7 @@ python3 /watchdog-v011.py ips-history 90 python3 /opt/hacz-ips/ips-history-servi
 
 python3 /watchdog-v011.py maintenance 4200 /maintenance-v013.sh &
 python3 /mqtt-optional-v013.py &
-python3 /watchdog-v011.py web 120 python3 /web-v013.py &
+python3 /watchdog-v011.py web 900 python3 /web-v013.py &
 
 if python3 /storage-guard-v011.py /data; then
 if [ ! -s /data/rules/suricata.rules ]; then
