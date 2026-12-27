@@ -277,6 +277,30 @@ class HandlerTests(unittest.TestCase):
             self.submit(urlencode(dict(review("host"),confirm="apply-host")).encode())
             self.assertEqual(control.status()["active_exceptions"],[])
 
+    def test_diagnostics_and_audit(self):
+        from unittest.mock import patch,Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for name in ("rules","ips-runtime"):
+                (root/name).mkdir()
+            (root/"rules/suricata.rules").write_text("new")
+            (root/"ips-runtime/source.rules").write_text("old")
+            service=runpy.run_path("/opt/hacz-ips/ips-history-service.py")
+            service["publish_health"](root/"ips-history",{"state":"rotation_pending"})
+            before=dict(process={"state":"running"},policy_state="blocking",approved_rules={1:"a",2:"b"},
+                        policy_revision="a",active_exceptions=[])
+            after=dict(before,policy_revision="b",policy_outcome="applied",approved_rules={2:"b",3:"c"})
+            view=web["diagnostics"](root,after)
+            for term in ("Different","rotation_pending","Applied"):
+                self.assertIn(term,view)
+            self.assertEqual(web["changed_sids"](before,after),[1,3])
+            self.assertIsNone(web["changed_sids"](before,dict(after,policy_state="unknown")))
+            host=dict(kind="bypass_ip",ip="192.0.2.1",sid=None,reason="example")
+            self.assertEqual(web["changed_sids"](before,dict(before,active_exceptions=[host])),[1,2])
+            with patch("shutil.disk_usage",return_value=Mock(free=10**11)):
+                self.assertTrue(web["audit_ips"](root,"admin","apply_policy",204,before,after))
+            self.assertIn("[1, 3]",web["audit_view"](root))
+
     def test_default_disabled(self):
         self.handler.ips_trusted_supervisor=False
         self.assertEqual(self.handler.ips_controls(),"")

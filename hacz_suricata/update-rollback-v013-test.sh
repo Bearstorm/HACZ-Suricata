@@ -31,3 +31,4 @@ test -z "$(find /data -maxdepth 1 -name 'rules-stage.*' -print)"
 test -z "$(find /data/update -name 'feeds-*' -print)"
 test -z "$(find /data/update -name 'inventory-*' -print)"
 echo HACZ_UPDATE_V013_ROLLBACK_PASSED
+grep -q '"state":"failed"' /data/update/attempt.json

@@ -22,6 +22,8 @@ def ingest(path, events, *, max_rows=10000, retention_days=30, now=None):
             if not isinstance(event,dict) or event.get("verdict") not in ("blocked","detected","unknown"):
                 continue
             fields={"timestamp":64,"source_ip":64,"destination_ip":64,"signature":512,"signature_id":32,"severity":8,"verdict":16,"source_port":5,"destination_port":5,"protocol":16,"category":128,"rule_action":16}
+            if event.get("final_action"):
+                fields["final_action"]=16
             safe={key:str(event.get(key,""))[:size] for key,size in fields.items()}
             try:
                 dt=datetime.fromisoformat(safe["timestamp"])

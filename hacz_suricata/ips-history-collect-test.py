@@ -3,6 +3,22 @@ from pathlib import Path
 from datetime import datetime,timezone
 m=runpy.run_path(str(Path(__file__).with_name("ips-history-collect.py")))
 class Tests(unittest.TestCase):
+    def test_verdict_precedence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            eve=root/"eve"
+            now=datetime.now(timezone.utc).isoformat()
+            rows=[dict(timestamp=now,event_type="alert",alert=dict(action=action,signature_id=i),
+                       verdict={"action":final}) for i,(action,final) in enumerate(
+                        [("allowed","drop"),("blocked","accept"),("allowed","other")],1)]
+            eve.write_text("".join(json.dumps(row)+"\n" for row in rows))
+            read=runpy.run_path(str(Path(__file__).with_name("ips-history.py")))["read"]
+            m["collect"](eve,root/"db",root/"cursor",min_free=0)
+            for events in (read(eve),m["store"]["read"](root/"db")):
+                self.assertEqual({row["signature_id"]:row["verdict"] for row in events},
+                                 {"1":"blocked","2":"detected","3":"unknown"})
+            self.assertEqual(m["store"]["read"](root/"db","blocked")[0]["final_action"],"drop")
+
     def test_incremental(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp); eve=p/"eve"; db=p/"db"; cursor=p/"cursor"

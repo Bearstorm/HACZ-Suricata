@@ -3,7 +3,7 @@ import threading
 import secrets
 
 class Control:
-    def __init__(self, controller, *, enabled=False, launch=None, deactivate=None, approve=None, approve_exceptions=None, storage_ok=None, readiness=None):
+    def __init__(self, controller, *, enabled=False, launch=None, deactivate=None, approve=None, approve_exceptions=None, storage_ok=None, readiness=None, saved_status=None):
         self._controller=controller
         self._enabled=enabled is True
         self._launch=launch
@@ -14,6 +14,7 @@ class Control:
         self._storage_ok=storage_ok
         self._storage_fault=False
         self._readiness=readiness
+        self._saved_status=saved_status
         self._policy_known=False
         self._outcome="idle"
         self._approved={}
@@ -33,6 +34,7 @@ class Control:
                     ready={"ready":False,"reason":"preflight_error"}
             return {"process":process,
                     "policy_state":("blocking" if self._approved else "detection") if running and self._policy_known else ("unknown" if running else "stopped"),
+                    "last_save":self._saved_status() if self._saved_status else "unknown",
                     "policy_outcome":self._outcome,
                     "policy_revision":self._revision,
                     "approved_rules":dict(self._approved) if running and self._policy_known else None,

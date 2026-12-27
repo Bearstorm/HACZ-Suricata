@@ -3,6 +3,18 @@ import json
 from pathlib import Path
 from collections import deque
 
+def classify(event):
+    # A final packet verdict takes precedence over an individual rule's action.
+    if "verdict" in event:
+        verdict=event["verdict"]
+        action=verdict.get("action") if isinstance(verdict,dict) else None
+        if action in ("drop","reject","blocked"):
+            return "blocked"
+        if action in ("accept","pass","allowed"):
+            return "detected"
+        return "unknown"
+    return {"blocked":"blocked","allowed":"detected"}.get(str(event["alert"].get("action")),"unknown")
+
 def read(path, verdict="all", limit=50, max_bytes=4194304):
     if verdict not in ("all","blocked","detected","unknown") or type(limit) is not int or not 1<=limit<=200 or type(max_bytes) is not int or not 1<=max_bytes<=4194304:
         raise ValueError("Invalid history filter")
@@ -21,7 +33,7 @@ def read(path, verdict="all", limit=50, max_bytes=4194304):
             if not isinstance(event,dict) or event.get("event_type")!="alert" or not isinstance(event.get("alert"),dict):
                 continue
             alert=event["alert"]
-            action={"blocked":"blocked","allowed":"detected"}.get(str(alert.get("action")),"unknown")
+            action=classify(event)
             if verdict!="all" and verdict!=action:
                 continue
             def safe(value,n):

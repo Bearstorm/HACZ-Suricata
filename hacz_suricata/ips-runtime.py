@@ -25,6 +25,7 @@ class Runtime:
     required at the application boundary.
     """
     def __init__(self, process, options, reader, directory, source, base, *, storage_ok, selftest_ok, runner=subprocess.run, wait=None):
+        self.saved_status="unknown"
         self.process=process
         self.options=options
         self.reader=reader
@@ -108,7 +109,10 @@ class Runtime:
             policy["save_approval_draft"](self.directory.parent/"status/ips-approvals.json",
                 self.snapshot.read_text(),{sid:fp for sid,fp in approvals.items() if sid not in stale})
         except (OSError,ValueError):
+            self.saved_status="save_failed"
             print("IPS: active policy loaded, but saved approvals unavailable",flush=True)
+        else:
+            self.saved_status="saved"
         return stale
 
     def deactivate(self):
@@ -120,7 +124,10 @@ class Runtime:
         try:
             (self.directory.parent/"status/ips-approvals.json").unlink(missing_ok=True)
         except OSError:
+            self.saved_status="clear_failed"
             print("IPS: blocking deactivated, but saved approvals could not be cleared",flush=True)
+        else:
+            self.saved_status="cleared"
         return result
 
 def addon_control(root=Path("/data"), *, enabled=False, reader=None):
@@ -140,7 +147,7 @@ def addon_control(root=Path("/data"), *, enabled=False, reader=None):
                     Path("/etc/suricata/suricata.yaml"),
                     storage_ok=lambda:storage(root)["storage_ok"],
                     selftest_ok=lambda:(root/"last_selftest").is_file())
-    return Control(process,enabled=enabled,launch=runtime.start,deactivate=runtime.deactivate,approve=runtime.apply_approvals,approve_exceptions=runtime.apply_approvals,storage_ok=runtime.storage_ok,readiness=runtime.activation_readiness)
+    return Control(process,enabled=enabled,launch=runtime.start,deactivate=runtime.deactivate,approve=runtime.apply_approvals,approve_exceptions=runtime.apply_approvals,storage_ok=runtime.storage_ok,readiness=runtime.activation_readiness,saved_status=lambda:runtime.saved_status)
 
 if __name__=="__main__":
     try:

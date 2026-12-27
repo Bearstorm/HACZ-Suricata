@@ -232,12 +232,29 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
         return {"state":"waiting_for_eve","events":0}
     except (OSError,ValueError,RuntimeError,sqlite3.Error):
         return {"state":"history_error","events":0}
+def publish_health(directory,status):
+    import tempfile
+    directory=Path(directory)
+    try:
+        directory.mkdir(exist_ok=True,parents=True)
+        fd,name=tempfile.mkstemp(dir=directory,prefix=".health-")
+        try:
+            with os.fdopen(fd,"w") as stream:
+                json.dump(dict(time=time.time(),state=status["state"],
+                               paused=bool(status.get("logging_paused") or status["state"] in ("storage_guard","logging_paused","history_error"))),stream)
+            os.replace(name,directory/"health.json")
+        finally:
+            Path(name).unlink(missing_ok=True)
+    except OSError:
+        pass
+
 def main():
     if len(sys.argv)!=3:
         raise SystemExit("Usage: ips-history-service.py LOG_DIR STATE_DIR")
     last=None
     while True:
         status=tick(sys.argv[1],sys.argv[2],pressure_limit=1024**3)
+        publish_health(sys.argv[2],status)
         state=status["state"]+("; logging paused" if status.get("logging_paused") else "")
         if state!=last:
             print("IPS history: "+state,flush=True)

@@ -29,6 +29,64 @@ def load(path):
     except (OSError, ValueError):
         return {}
 
+def changed_sids(before,after):
+    if not isinstance(before,dict) or not isinstance(after,dict):
+        return None
+    if "unknown" in (before["policy_state"],after["policy_state"]):
+        return None
+    a,b=(s.get("approved_rules") or {} for s in (before,after))
+    changed={sid for sid in a.keys()|b.keys() if a.get(sid)!=b.get(sid)}
+    def keys(status):
+        return {(r["sid"],r["ip"],r["reason"]) for r in status.get("active_exceptions") or []}
+    for sid,_,_ in keys(before)^keys(after):
+        changed.update(a.keys()|b.keys() if sid is None else [sid])
+    return sorted(changed)
+
+def diagnostics(root,status):
+    import hashlib
+    import shutil
+    def digest(path):
+        if path.is_symlink() or not path.is_file() or path.stat().st_size>128*1024**2:
+            raise ValueError()
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream,"sha256").hexdigest()
+    unknown="Neznáme / Unknown"
+    comparison=unknown
+    if status["process"]["state"]=="running":
+        try:
+            comparison=("Zhodné / Same" if digest(root/"rules/suricata.rules")==digest(root/"ips-runtime/source.rules")
+                        else "Rozdielne / Different")
+        except (OSError,ValueError):
+            pass
+    history=load(root/"ips-history/health.json")
+    if not isinstance(history,dict) or type(history.get("time")) not in (int,float) or not 0<=time.time()-history["time"]<=90:
+        history={}
+    try:
+        free=shutil.disk_usage(root).free//1048576
+    except OSError:
+        free=unknown
+    info=load(root/"status/status.json")
+    attempt=load(root/"update/attempt.json")
+    outcomes={"validation_failed":"Validácia zlyhala / Validation failed",
+              "rolled_back":"Reload zlyhal, návrat potvrdený / Reload failed, rollback confirmed",
+              "rollback_failed":"Návrat nepotvrdený / Rollback failed",
+              "unknown":"Stav nepotvrdený / Unconfirmed","applied":"Aplikovaná / Applied",
+              "started":"Spustená detekcia / Detection started","start_failed":"Štart zlyhal / Start failed",
+              "deactivated":"Blokovanie vypnuté / Blocking off","idle":"Bez zmeny / Idle"}
+    rows=[("Proces / Engine",status["process"]["state"]),("Exit",status["process"].get("exit_code")),
+          ("Politika / Policy",status.get("policy_state",unknown)),
+          ("Posledná operácia / Last operation",outcomes.get(status.get("policy_outcome"),unknown)),
+          ("Posledné uloženie / Last save",status.get("last_save",unknown)),
+          ("Aktívne SID / Active SIDs",", ".join(map(str,sorted(status["approved_rules"]))) or "—" if isinstance(status.get("approved_rules"),dict) else unknown),
+          ("Voľné MiB / Free MiB",free),("História a rotácia / History and rotation",history.get("state",unknown)),
+          ("Zápis pozastavený / Logging paused",history.get("paused",unknown)),
+          ("Pokus o aktualizáciu / Update attempt",str(attempt.get("state",unknown))+" "+str(attempt.get("time",""))),
+          ("Posledná úspešná aktualizácia / Last successful update",info.get("last_rule_update") or unknown),
+          ("Feed a aktívna snímka / Feed vs active snapshot",comparison)]
+    return "<h3>Diagnostika IPS / IPS diagnostics</h3><table>"+"".join(
+        "<tr><th>"+label+"</th><td>"+html.escape(str(value if value is not None else "—"))+"</td></tr>"
+        for label,value in rows)+"</table>"
+
 def audit_ips(root, actor, action, result, before=None, after=None):
     """Bounded local audit, never block emergency actions on storage errors."""
     import datetime
@@ -41,7 +99,10 @@ def audit_ips(root, actor, action, result, before=None, after=None):
         path.parent.mkdir(parents=True,exist_ok=True)
         record={"time":datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "actor":actor,"action":action,"result":result,
-                "before":before,"after":after}
+                "before":before.get("policy_state") if isinstance(before,dict) else before,
+                "after":after.get("policy_state") if isinstance(after,dict) else after,
+                "changed_sids":changed_sids(before,after),
+                "outcome":after.get("policy_outcome") if isinstance(after,dict) and before.get("policy_revision")!=after.get("policy_revision") else None}
         raw=(json.dumps(record,ensure_ascii=True,separators=(",",":"))+"\n").encode()
         if len(raw)>4096:
             return False
@@ -84,7 +145,7 @@ def audit_view(root):
         if len(rows)>=50:
             break
     e=lambda value:html.escape(str(value),quote=True)
-    return "<h3>Audit IPS</h3><p>Posledných 50 zásahov / Last 50 actions</p><table><tr><th>Time</th><th>Admin ID</th><th>Action</th><th>HTTP</th></tr>"+"".join("<tr>"+"".join("<td>"+e(row.get(k,""))+"</td>" for k in ("time","actor","action","result"))+"</tr>" for row in rows)+"</table>"
+    return "<h3>Audit IPS</h3><p>Posledných 50 zásahov / Last 50 actions</p><table><tr><th>Time</th><th>Admin ID</th><th>Action</th><th>HTTP</th><th>Pred / Before</th><th>Po / After</th><th>SID Δ</th><th>Výsledok / Outcome</th></tr>"+"".join("<tr>"+"".join("<td>"+e(row.get(k,""))+"</td>" for k in ("time","actor","action","result","before","after","changed_sids","outcome"))+"</tr>" for row in rows)+"</table>"
 
 def settings(accept_language=""):
     opts = feeds["effective"](ROOT / "options.json")
@@ -241,6 +302,7 @@ class Handler(BaseHTTPRequestHandler):
                 result+=panel["render_catalog"](catalog(source.read_text(),rule_query),status["approved_rules"],token,rule_query,revision=status["policy_revision"])
             except (OSError,ValueError,TypeError):
                 result+="<p>Rule catalog unavailable / Katalóg pravidiel nedostupný</p>"
+        result+=diagnostics(ROOT,status)
         result+=panel["render_scoped"](status,token)
         try:
             snapshot=ROOT/"ips-runtime/source.rules"
@@ -348,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
         if scoped:
             if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type()!="application/x-www-form-urlencoded":
                 return self.send(415,"Unsupported content type")
-            before=self.ips_control.status().get("policy_state")
+            before=self.ips_control.status()
             try:
                 fields=parse_qs(body.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=4,errors="strict")
                 required={"csrf","revision"} if preview else {"csrf","revision","seal","confirm"}
@@ -403,7 +465,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(409,"Policy changed; reload and review again")
             except OSError:
                 return self.send(503,"Rule snapshot unavailable")
-        before=self.ips_control.status().get("policy_state")
+        before=self.ips_control.status()
         code=adapter["handle_approvals" if approvals else "handle"](
             self.ips_control, method="POST", peer=self.client_address[0],
             headers=self.headers, body=body, expected_csrf=token, trusted_supervisor=True,
@@ -419,7 +481,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.ips_result(identity,action,code,before,"../#ips")
 
     def ips_result(self,identity,action,code,before,location):
-        after=self.ips_control.status().get("policy_state")
+        after=self.ips_control.status()
         if not audit_ips(ROOT,identity["id"],action,code,before,after):
             print("IPS audit unavailable",flush=True)
         if code==204:
