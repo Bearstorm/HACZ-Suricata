@@ -2,7 +2,7 @@
 import threading
 
 class Control:
-    def __init__(self, controller, *, enabled=False, launch=None, deactivate=None, approve=None, storage_ok=None):
+    def __init__(self, controller, *, enabled=False, launch=None, deactivate=None, approve=None, storage_ok=None, readiness=None):
         self._controller=controller
         self._enabled=enabled is True
         self._launch=launch
@@ -10,15 +10,30 @@ class Control:
         self._approve=approve
         self._storage_ok=storage_ok
         self._storage_fault=False
+        self._readiness=readiness
+        self._policy_known=False
+        self._approved={}
+
         self._lock=threading.RLock()
 
     def status(self):
         with self._lock:
-            return {"process":self._controller.status(),
+            process=self._controller.status()
+            running=process["state"]=="running"
+            ready={"ready":True,"reason":"ready"}
+            if self._readiness is not None and not running and self._enabled:
+                try:
+                    ready=self._readiness()
+                except (OSError,ValueError,RuntimeError,TypeError,KeyError):
+                    ready={"ready":False,"reason":"preflight_error"}
+            return {"process":process,
+                    "policy_state":("blocking" if self._approved else "detection") if running and self._policy_known else ("unknown" if running else "stopped"),
+                    "approved_rules":dict(self._approved) if running and self._policy_known else None,
+                    "readiness_reason":ready.get("reason","unknown"),
                     "recovery_required":self._controller.recovery_required(),
                     "controls_enabled":self._enabled,
                     "deactivation_available":self._enabled and self._deactivate is not None,
-                    "activation_available":self._enabled and self._launch is not None}
+                    "activation_available":self._enabled and self._launch is not None and not running and not self._controller.recovery_required() and ready.get("ready") is True}
 
     def storage_check(self):
         """Report pressure without stopping the inline forwarding engine."""
@@ -43,7 +58,14 @@ class Control:
                 raise RuntimeError("No healthy owned engine")
             if not self.storage_check():
                 raise RuntimeError("Storage prerequisite failed")
-            return self._approve(approvals)
+            try:
+                stale=self._approve(approvals)
+            except Exception:
+                self._policy_known=False
+                raise
+            self._approved={sid:fp for sid,fp in approvals.items() if sid not in (stale or [])}
+            self._policy_known=True
+            return stale
 
     def shutdown(self):
         """Stop only the engine owned by this controller."""
@@ -64,14 +86,23 @@ class Control:
                 if not self.storage_check():
                     raise RuntimeError("Storage prerequisite failed")
                 self._launch()
+                self._approved={}
+                self._policy_known=True
             elif action=="stop":
                 if state!="running":
                     raise RuntimeError("No owned engine running")
                 self._controller.stop()
+                self._policy_known=False
             elif action=="deactivate":
                 if state!="running" or self._deactivate is None:
                     raise RuntimeError("Deactivation unavailable")
-                self._deactivate()
+                try:
+                    self._deactivate()
+                except Exception:
+                    self._policy_known=False
+                    raise
+                self._approved={}
+                self._policy_known=True
             else:
                 if state=="running":
                     raise RuntimeError("Engine still running")
