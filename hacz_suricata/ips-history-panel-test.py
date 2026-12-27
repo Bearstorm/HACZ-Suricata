@@ -23,6 +23,24 @@ class HistoryPanelTests(unittest.TestCase):
             for kwargs in ({"ip":"bad"},{"since":"2026-01-01"},{"severity":0},{"signature_id":0}):
                 with self.assertRaises(ValueError): store["read"](p,**kwargs)
                 self.assertIn("nedostupná",render(p,**kwargs))
+    def test_incident_detail_and_safe_rule_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"history.sqlite"
+            now=datetime.now(timezone.utc)
+            store["ingest"](p,[{"timestamp":now.isoformat(),"verdict":"blocked",
+                "signature_id":"123","signature":"Test","source_port":12345,
+                "destination_port":443,"protocol":"TCP","category":"<unsafe>",
+                "rule_action":"blocked"},{"timestamp":now.isoformat(),"verdict":"unknown",
+                "signature_id":'12"><script>',"signature":"Invalid SID",
+                "destination_port":99999}],now=now)
+            result=render(p)
+            self.assertIn('href="./?rule_search=123#ips"',result)
+            self.assertEqual(result.count("href="),1)
+            for value in ("12345","443","TCP","&lt;unsafe&gt;","blocked"):
+                self.assertIn(value,result)
+            self.assertNotIn("<script>",result)
+            self.assertNotIn("99999",result)
+
     def test_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIn("nedostupná",render(Path(tmp)/"missing.sqlite"))
