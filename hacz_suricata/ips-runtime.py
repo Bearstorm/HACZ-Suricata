@@ -92,8 +92,10 @@ def addon_control(root=Path("/data"), *, enabled=False, reader=None):
     Control=runpy.run_path(str(HERE/"ips-control.py"))["Control"]
     process=Process(lock_path=root/"status/capture-owner.lock")
     storage=runpy.run_path("/storage-guard-v011.py")["storage_status"]
-    runtime=Runtime(process,lambda:json.loads((root/"options.json").read_text()),
-                    reader or inventory,root/"ips-runtime",root/"rules/suricata.rules",
+    options=lambda:json.loads((root/"options.json").read_text())
+    verified=runpy.run_path(str(HERE/"ips-inventory.py"))["verified_inventory"]
+    runtime=Runtime(process,options,
+                    reader or (lambda:verified(options())),root/"ips-runtime",root/"rules/suricata.rules",
                     Path("/etc/suricata/suricata.yaml"),
                     storage_ok=lambda:storage(root)["storage_ok"],
                     selftest_ok=lambda:(root/"last_selftest").is_file())
