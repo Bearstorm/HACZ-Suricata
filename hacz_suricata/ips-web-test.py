@@ -233,5 +233,38 @@ class HandlerTests(unittest.TestCase):
         h.send.assert_called_once_with(400,"Invalid request")
         self.engine.stop.assert_not_called()
 
+class ScopedControlTests(unittest.TestCase):
+    def test_explicit_revision_and_preserved_exceptions(self):
+        from unittest.mock import Mock
+        Control=runpy.run_path("/opt/hacz-ips/ips-control.py")["Control"]
+        engine=Mock()
+        engine.status.return_value={"state":"stopped"}
+        engine.recovery_required.return_value=False
+        def launch():
+            engine.status.return_value={"state":"running"}
+        approve=Mock(return_value=[])
+        scoped=Mock(return_value=[])
+        control=Control(engine,enabled=True,launch=launch,approve=approve,
+                        approve_exceptions=scoped,deactivate=Mock())
+        control.execute("start")
+        approvals={123:"a"*64}
+        rows=[{"kind":"rule_ip","ip":"192.0.2.1","sid":123,"reason":"test","fingerprint":"a"*64}]
+        with self.assertRaises(RuntimeError):
+            control.apply_approvals(approvals,exceptions=rows)
+        rev=control.status()["policy_revision"]
+        control.apply_approvals(approvals,expected_revision=rev,exceptions=rows)
+        self.assertEqual(control.status()["active_exceptions"],rows)
+        with self.assertRaises(RuntimeError):
+            control.apply_approvals(approvals,expected_revision=rev,exceptions=[])
+        control.apply_approvals(approvals)
+        scoped.assert_called_with(approvals,exceptions=rows)
+        with self.assertRaises(ValueError):
+            control.apply_approvals({})
+        self.assertEqual(control.status()["active_exceptions"],rows)
+        control.apply_approvals(approvals,expected_revision=control.status()["policy_revision"],exceptions=[])
+        self.assertEqual(control.status()["active_exceptions"],[])
+        control.execute("deactivate")
+        self.assertEqual(control.status()["active_exceptions"],[])
+
 if __name__=="__main__": unittest.main()
 
