@@ -130,3 +130,40 @@ def exception_catalog(source, entries):
     if wanted-set(found):
         raise ValueError("Exception SID missing from snapshot")
     return [dict(entry, fingerprint=found.get(entry["sid"])) for entry in entries]
+
+def review_saved_exceptions(source, saved):
+    """Report changed or missing rule references without silently reapproving."""
+    if not isinstance(saved,list) or len(saved)>128:
+        raise ValueError("Invalid saved exceptions")
+    entries=[]
+    for row in saved:
+        if not isinstance(row,dict) or set(row)!={"kind","ip","sid","reason","fingerprint"}:
+            raise ValueError("Invalid saved record")
+        entries.append({k:v for k,v in row.items() if k!="fingerprint"})
+    entries=validate_exceptions(entries)
+    wanted={r["sid"] for r in entries if r["kind"]=="rule_ip"}
+    fingerprints={}
+    for line in source.splitlines():
+        stripped=line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        ids=SID.findall(stripped)
+        if len(ids)==1 and int(ids[0]) in wanted:
+            sid=int(ids[0])
+            if sid in fingerprints:
+                raise ValueError("Duplicate SID in snapshot")
+            fingerprints[sid]=fingerprint(stripped)
+    result=[]
+    for row,entry in zip(saved,entries):
+        old=row["fingerprint"]
+        if entry["kind"]=="bypass_ip":
+            if old is not None:
+                raise ValueError("Unexpected bypass fingerprint")
+            state="requires_explicit_review"
+        else:
+            if not isinstance(old,str) or not re.fullmatch(r"[a-f0-9]{64}",old):
+                raise ValueError("Invalid saved fingerprint")
+            current=fingerprints.get(entry["sid"])
+            state="missing" if current is None else "unchanged" if current==old else "changed"
+        result.append(dict(entry,fingerprint=old,state=state))
+    return result
