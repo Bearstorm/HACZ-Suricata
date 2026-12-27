@@ -17,7 +17,8 @@ def request_reopen(log_dir,reopen=None):
             raise RuntimeError("reopen rejected")
         return
     response=subprocess.run(["suricatasc","-c","reopen-log-files",str(log_dir/"command.sock")],check=True,capture_output=True,timeout=10)
-    if json.loads(response.stdout).get("return")!="OK":
+    reply=json.loads(response.stdout)
+    if not isinstance(reply,dict) or reply.get("return")!="OK":
         raise RuntimeError("reopen rejected")
 
 def rotate_consumed(log_dir,cursor,*,limit=64*1024**2,reopen=None):
@@ -148,6 +149,8 @@ def main():
             last=status["state"]
         if status.get("oversized",0) or status.get("invalid",0):
             print("IPS history: skipped oversized=%d invalid=%d" % (status.get("oversized",0),status.get("invalid",0)),flush=True)
+        if status.get("terminal_tail_bytes"):
+            print("IPS history: quarantined terminal tail bytes=%d" % status["terminal_tail_bytes"],flush=True)
         if os.environ.get("HACZ_HEARTBEAT"):
             Path(os.environ["HACZ_HEARTBEAT"]).write_text("alive")
         time.sleep(2)
