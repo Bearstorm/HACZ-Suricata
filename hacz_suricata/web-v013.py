@@ -638,6 +638,14 @@ if __name__ == "__main__":
     trusted=verified_supervisor()
     Handler.ips_control = runpy.run_path("/opt/hacz-ips/ips-runtime.py")["addon_control"](ROOT, enabled=trusted)
     Handler.ips_trusted_supervisor = trusted
+    options=load(ROOT/"options.json")
+    if trusted and options.get("ips_notifications") is True:
+        try:
+            runpy.run_path("/opt/hacz-ips/ips-notifications.py")["start"](
+                ROOT,Handler.ips_control,options,SupervisorHTTP,os.getenv("SUPERVISOR_TOKEN"),
+                runpy.run_path("/storage-guard-v011.py")["storage_status"])
+        except (OSError,ValueError,RuntimeError,TypeError,KeyError):
+            print("IPS notifications unavailable",flush=True)
     print("IPS authorization: "+("verified Supervisor" if trusted else "locked; Supervisor not verified"),flush=True)
     server = HTTPServer(("0.0.0.0", port), Handler)
     print(f"HACZ INGRESS PORT {port}", flush=True)

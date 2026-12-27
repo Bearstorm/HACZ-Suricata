@@ -23,3 +23,17 @@ The dashboard shows recent EVE kernel counters for a capture run, loss ratio, pa
 
 ## Scope
 Laboratory AF_PACKET detection has passed CI. HAOS runtime, permissions, Ingress, MQTT connectivity and physical network coverage require deployment verification. No guarantee of detecting every threat.
+
+### Optional HA alerts / Voliteľné upozornenia HA
+
+Proposed defaults for approval / Navrhované hodnoty na schválenie
+
+| Option | Default | Range |
+|---|---|---|
+| ips_notifications | false | true / false |
+| ips_notify_cooldown_minutes | 15 | 1–1440 per category / na kategóriu |
+| ips_notify_hourly_limit | 6 | 1–60 attempts per rolling hour / pokusov za poslednú hodinu |
+
+IPS only, verified Supervisor required. The optional worker uses the Home Assistant Core API permission and persistent notifications, independent of MQTT. Every 30 seconds it checks engine failure, storage pressure, paused or unavailable history and the newest severity 1 IPS event within two minutes. One notification ID per category. Failures count against the budget. A continuous fault is reported once after successful delivery. Short events can expire during throttling. If the rate file cannot be saved, delivery is suppressed.
+
+Iba režim IPS s overeným Supervisorom. Voliteľné upozornenia vyžadujú oprávnenie na API Home Assistant Core a fungujú bez MQTT. Každých 30 sekúnd sa kontroluje zlyhanie enginu, kritické úložisko, pozastavená alebo nedostupná história a najnovší incident závažnosti 1 za dve minúty. Každá kategória má vlastné ID. Neúspešné pokusy sa započítavajú do limitu. Trvajúca porucha sa po úspešnom doručení neopakuje. Krátke udalosti môžu počas obmedzenia vypršať. Ak sa stav limitov nedá uložiť, správa sa neodošle.

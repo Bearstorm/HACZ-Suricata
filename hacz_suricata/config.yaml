@@ -12,10 +12,14 @@ privileged:
   - NET_ADMIN
   - NET_RAW
 ingress: true
+homeassistant_api: true
 ingress_port: 0
 panel_icon: mdi:shield-search
 panel_title: HACZ Suricata
 options:
+  ips_notifications: false
+  ips_notify_cooldown_minutes: 15
+  ips_notify_hourly_limit: 6
   mode: ids
   inline_a: ""
   inline_b: ""
@@ -28,6 +32,9 @@ options:
   update_interval_hours: 24
   et_pro_key: ""
 schema:
+  ips_notifications: bool
+  ips_notify_cooldown_minutes: int(1,1440)
+  ips_notify_hourly_limit: int(1,60)
   mode: list(ids|ips)
   inline_a: str?
   inline_b: str?

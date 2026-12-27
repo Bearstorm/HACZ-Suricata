@@ -27,6 +27,7 @@ jobs:
       - run: python3 hacz_suricata/ips-http-integration-test.py
       - run: python3 hacz_suricata/ips-controls-panel-test.py
       - run: python3 hacz_suricata/ips-history-test.py
+      - run: python3 hacz_suricata/ips-notifications-test.py
       - run: python3 hacz_suricata/ips-history-store-test.py
       - run: python3 hacz_suricata/ips-history-panel-test.py
       - run: python3 hacz_suricata/ips-history-collect-test.py
