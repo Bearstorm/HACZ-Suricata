@@ -309,15 +309,22 @@ def ingress_port():
     finally:
         connection.close()
 
-# Only versions whose ingress identity contract has been reviewed are trusted.
+# Minimum stable Supervisor release supporting the reviewed identity contract.
+def supported_supervisor_version(value):
+    import re
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,4}",value):
+        return False
+    year,month,patch=map(int,value.split("."))
+    return 1<=month<=12 and (year,month,patch)>=(2026,12,2)
+
 def verified_supervisor(connection_factory=SupervisorHTTP):
     connection=None
     try:
         connection=connection_factory("supervisor",timeout=10)
         connection.request("GET","/supervisor/info",headers={"Authorization":"Bearer "+os.environ["SUPERVISOR_TOKEN"]})
         response=connection.getresponse()
-        return response.status==200 and json.load(response)["data"]["version"]=="2026.12.2"
-    except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException):
+        return response.status==200 and supported_supervisor_version(json.load(response)["data"]["version"])
+    except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException,AttributeError):
         return False
     finally:
         if connection is not None:
