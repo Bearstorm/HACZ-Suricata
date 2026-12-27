@@ -55,3 +55,20 @@ assert all(e["verdict"]=="blocked" for e in events)
 assert all(e["verdict"]=="detected" for e in read(sys.argv[1],verdict="detected"))
 print("Standalone IPS history verified against actual EVE verdicts",flush=True)
 PY
+
+python3 - "$tmp" <<'PY'
+import runpy,sys
+from pathlib import Path
+p=Path(sys.argv[1])
+reader=runpy.run_path('hacz_suricata/ips-history.py')['read']
+store=runpy.run_path('hacz_suricata/ips-history-store.py')
+panel=runpy.run_path('hacz_suricata/ips-history-panel.py')['render']
+db=p/'ips-history.sqlite'
+events=reader(p/'eve.json',limit=200)
+store['ingest'](db,events)
+store['ingest'](db,events)
+rows=store['read'](db,'blocked',signature_id=990001)
+assert rows and all(e['verdict']=='blocked' for e in rows)
+assert 'Zablokované' in panel(db,verdict='blocked',signature_id=990001)
+print("Standalone IPS persistent history and HTML view verified",flush=True)
+PY
