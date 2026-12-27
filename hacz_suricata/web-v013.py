@@ -10,7 +10,7 @@ import secrets
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import time
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path("/data")
 HERE = Path(__file__).parent
@@ -70,7 +70,23 @@ def ips_runtime_panel(t,e,reader=None):
     return ("<p>"+e(t("IPS activation unavailable","Aktivácia IPS nedostupná"))+
             " — "+e(reason)+"</p><p>"+e(t("Stopping inline capture can interrupt network traffic. Rule deactivation is not physical bypass.","Zastavenie inline zberu môže prerušiť sieťovú prevádzku. Deaktivácia pravidiel nie je fyzický bypass."))+"</p>")
 
-def page(accept_language=""):
+def ips_history_view(query="", root=None):
+    try:
+        if len(query)>1024:
+            raise ValueError("query too long")
+        fields=parse_qs(query,keep_blank_values=True,strict_parsing=True,max_num_fields=6) if query else {}
+        allowed={"verdict","ip","since","until","severity","signature_id"}
+        if set(fields)-allowed or any(len(v)!=1 for v in fields.values()):
+            raise ValueError("invalid filters")
+        args={k:v[0] for k,v in fields.items() if v[0]}
+        for k in ("severity","signature_id"):
+            if k in args: args[k]=int(args[k])
+        render=runpy.run_path("/opt/hacz-ips/ips-history-panel.py")["render"]
+        return render((ROOT if root is None else Path(root)) / "ips-history/history.sqlite",**args)
+    except (OSError,ValueError,TypeError):
+        return "<p>IPS history unavailable / História IPS nedostupná</p>"
+
+def page(accept_language="",history_query=""):
     opts, sel = settings(accept_language)
     sk = opts["language"] == "sk"
     theme = Selection(ROOT / "status/theme", "auto").read()
@@ -81,6 +97,8 @@ def page(accept_language=""):
     def e(value):
         return html.escape(str(value if value is not None else "—"), quote=True)
     ips_html = ips_panel(t,e) + ips_runtime_panel(t,e)
+    history_form = '<form method="get" action="./#ips-history"><label>Verdict / Výsledok<select name="verdict"><option value="all">All / Všetky</option><option value="blocked">Blocked / Zablokované</option><option value="detected">Detected / Detekované</option><option value="unknown">Unknown / Neznáme</option></select></label><label>IP<input name="ip" maxlength="64"></label><label>From / Od (ISO 8601)<input name="since" maxlength="40"></label><label>Until / Do (ISO 8601)<input name="until" maxlength="40"></label><label>Severity / Závažnosť<input type="number" name="severity" min="1" max="4"></label><label>SID<input type="number" name="signature_id" min="1" max="4294967295"></label><button type="submit">Filter / Filtrovať</button></form>'
+    ips_history_html=history_form+ips_history_view(history_query)
     net = preflight["check"](dict(opts, capture_interface=sel.read()))
     status = load(ROOT / "status/status.json")
     capture = runpy.run_path(str(HERE / "capture-status-v013.py"))["read"](ROOT)
@@ -131,7 +149,7 @@ def page(accept_language=""):
             '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
             '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
-            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("Experimental IPS","Experimentálne IPS")+'</h2><p>'+t("Passive IDS remains active according to existing settings. Inline activation is not available in this build.","Pasívne IDS zostáva podľa existujúcich nastavení. Aktivácia inline IPS v tejto zostave nie je dostupná.")+'</p>'+ips_html+'</section></html>')
+            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("Experimental IPS","Experimentálne IPS")+'</h2><p>'+t("Passive IDS remains active according to existing settings. Inline activation is not available in this build.","Pasívne IDS zostáva podľa existujúcich nastavení. Aktivácia inline IPS v tejto zostave nie je dostupná.")+'</p>'+ips_html+'</section><section id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></html>')
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
@@ -152,10 +170,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed():
             return self.send(403,"Forbidden")
-        if self.path != "/":
-            return self.send(404,"Not found")
+        if len(self.path)>2048:
+            return self.send(400,"Invalid request")
         try:
-            self.send(200,page(self.headers.get("Accept-Language","")))
+            target=urlsplit(self.path)
+            if target.path!="/" or target.netloc or target.scheme:
+                return self.send(404,"Not found")
+            self.send(200,page(self.headers.get("Accept-Language",""),target.query))
         except (OSError, ValueError, TypeError, KeyError):
             self.send(503,"Configuration unavailable / Konfigurácia nedostupná")
     def do_POST(self):
