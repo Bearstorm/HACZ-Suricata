@@ -17,6 +17,22 @@ jobs:
         run: |
           python3 -m compileall -q .
           for f in *.sh; do sh -n "$f"; done
+      - name: Safe clean-install defaults
+        run: |
+          python3 -c '
+          import yaml
+          from pathlib import Path
+          c=yaml.safe_load(Path("config.yaml").read_text())
+          o=c["options"]
+          assert c["boot"]=="manual"
+          assert o["mode"]=="ids"
+          assert o["live_capture"] is False
+          assert o["confirm_inline"] is False
+          assert not o["inline_a"] and not o["inline_b"]
+          assert not o["et_pro_key"]
+          assert o["rule_feed"]=="et/open"
+          assert not o["additional_sources"]
+          '
       - name: Storage tests
         run: python3 storage-v011-test.py
       - name: Collector regression tests
@@ -155,11 +171,14 @@ jobs:
             sleep 1
           done
           test -S "$RUNNER_TEMP/hacz-supervisor/supervisor.sock"
-          docker run -d --name hacz-offline-start --network none -e SUPERVISOR_TOKEN=ci-test -v "$RUNNER_TEMP/hacz-supervisor:/run/supervisor/api" hacz-suricata:ci
+          mkdir -p "$RUNNER_TEMP/hacz-fresh-data"
+          docker run --rm --entrypoint python3 -v "$RUNNER_TEMP/hacz-fresh-data:/fresh" -v "$PWD/config.yaml:/config.yaml:ro" hacz-suricata:ci -c 'import json,yaml; from pathlib import Path; Path("/fresh/options.json").write_text(json.dumps(yaml.safe_load(Path("/config.yaml").read_text())["options"]))'
+          docker run -d --name hacz-offline-start --network none -v "$RUNNER_TEMP/hacz-fresh-data:/data" -e SUPERVISOR_TOKEN=ci-test -v "$RUNNER_TEMP/hacz-supervisor:/run/supervisor/api" hacz-suricata:ci
           trap 'docker logs hacz-offline-start 2>&1 || true; docker rm -f hacz-offline-start hacz-supervisor-mock >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 30); do
             test "$(docker inspect -f '{{.State.Running}}' hacz-offline-start)" = true
             if docker exec hacz-offline-start python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",62099),2); s.close()' && docker logs hacz-offline-start 2>&1 | grep -q 'HACZ RULE UPDATE FAILED'; then
+              docker exec hacz-offline-start python3 -c 'import json; from pathlib import Path; s=json.loads(Path("/data/status/capture.json").read_text()); assert s["live_capture"] is False; assert s["mode"]=="diagnostic"; assert not Path("/data/ips-runtime/command.sock").exists(); assert not Path("/data/rules/suricata.rules").exists()'
               echo HACZ_OFFLINE_START_PASSED
               exit 0
             fi
