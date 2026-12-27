@@ -43,6 +43,9 @@ def check(options, sysnet=Path("/sys/class/net")):
         result["reason"] = "invalid_interface"
         return result
     result["selected"] = name
+    if options.get("mode","ids") != "ids":
+        result["reason"] = "passive_capture_inhibited_by_mode"
+        return result
     if options.get("live_capture", False) is not True:
         result["reason"] = "disabled"
         return result
