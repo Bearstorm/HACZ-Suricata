@@ -26,6 +26,7 @@ jobs:
       - run: python3 hacz_suricata/ips-http-adapter-test.py
       - run: python3 hacz_suricata/ips-http-integration-test.py
       - run: python3 hacz_suricata/ips-controls-panel-test.py
+      - run: python3 hacz_suricata/ips-history-test.py
       - run: python3 hacz_suricata/ips-launch-plan-test.py
   inline-lab:
     runs-on: ubuntu-latest
