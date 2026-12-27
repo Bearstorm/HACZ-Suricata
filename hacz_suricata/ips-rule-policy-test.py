@@ -37,5 +37,30 @@ class PolicyTests(unittest.TestCase):
             with self.subTest(entries=entries),self.assertRaises(ValueError):
                 validate(entries)
 
+    def test_persistent_exception_review(self):
+        import tempfile
+        module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+        a={"kind":"rule_ip","ip":"192.0.2.1","sid":1,"reason":"False positive"}
+        b={"kind":"bypass_ip","ip":"2001:db8::1","sid":None,"reason":"Trusted host"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"exceptions.json"
+            self.assertEqual(module["load_reviewed_exceptions"](path,A),[])
+            module["save_reviewed_exceptions"](path,A,[a,b])
+            rows=module["load_reviewed_exceptions"](path,A)
+            self.assertEqual([r["state"] for r in rows],["unchanged","requires_explicit_review"])
+            self.assertEqual(module["load_reviewed_exceptions"](path,A.replace("rev:1","rev:2"))[0]["state"],"changed")
+            self.assertEqual(module["load_reviewed_exceptions"](path,B)[0]["state"],"missing")
+            with self.assertRaises(ValueError):
+                module["save_reviewed_exceptions"](path,B,[a])
+            self.assertEqual(module["load_reviewed_exceptions"](path,A),rows)
+            module["save_reviewed_exceptions"](path,A,[])
+            self.assertEqual(module["load_reviewed_exceptions"](path,A),[])
+            path.unlink()
+            target=Path(tmp)/"other.json"
+            target.write_text("[]")
+            path.symlink_to(target)
+            with self.assertRaises(OSError):
+                module["load_reviewed_exceptions"](path,A)
+
 if __name__=="__main__":
     unittest.main()
