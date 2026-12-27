@@ -69,3 +69,22 @@ def render_preview(current, desired, csrf, revision, seal):
         out.append('<input type="hidden" name="rule" value="'+e(str(sid)+":"+fp)+'">')
     out.append('<label><input type="checkbox" required name="confirm" value="apply"> Potvrdzujem uvedené zmeny</label><button>Použiť politiku</button></form><p><a href="../#ips">Zrušiť</a></p>')
     return "".join(out)
+
+def render_exception_drafts(rows):
+    """Read-only draft table; never implies that exceptions are active."""
+    e=lambda value:html.escape(str(value),quote=True)
+    labels={"rule_ip":"IP + SID","bypass_ip":"Úplný bypass IP"}
+    states={"unchanged":"Pravidlo nezmenené","changed":"Pravidlo zmenené – kontrola nutná",
+            "missing":"Pravidlo chýba","requires_explicit_review":"Vyžaduje samostatné potvrdenie"}
+    out=['<h3>Výnimky / Exceptions</h3>',
+         '<p>Pripravené výnimky – nie sú aplikované do bežiacej Suricaty.</p>',
+         '<p>Úplný bypass môže vyradiť bezpečnostnú kontrolu komunikácie hostiteľa.</p>']
+    if not rows:
+        return "".join(out)+ '<p>Žiadne uložené výnimky.</p>'
+    out.append('<table><thead><tr><th>Typ</th><th>IP</th><th>SID</th><th>Dôvod</th><th>Kontrola</th></tr></thead><tbody>')
+    for row in rows:
+        fields=(labels.get(row["kind"],"Neznámy"),row["ip"],
+                row["sid"] if row["sid"] is not None else "—",row["reason"],
+                states.get(row["state"],"Neznámy stav"))
+        out.append("<tr>"+"".join("<td>"+e(value)+"</td>" for value in fields)+"</tr>")
+    return "".join(out)+"</tbody></table>"
