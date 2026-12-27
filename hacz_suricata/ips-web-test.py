@@ -273,5 +273,42 @@ class ScopedControlTests(unittest.TestCase):
         control.execute("deactivate")
         self.assertEqual(control.status()["active_exceptions"],[])
 
+class ScopedPreviewTests(unittest.TestCase):
+    def test_preview_confirmation_and_changed_draft(self):
+        from unittest.mock import Mock
+        adapter=runpy.run_path("/opt/hacz-ips/ips-http-adapter.py")
+        policy=runpy.run_path("/opt/hacz-ips/ips-rule-policy.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            source=root/"source.rules"
+            saved=root/"exceptions.json"
+            rule='alert tcp any any -> any any (msg:"test"; sid:123; rev:1;)'
+            source.write_text(rule+"\n")
+            fp=policy["fingerprint"](rule)
+            entry={"kind":"rule_ip","ip":"192.0.2.1","sid":123,"reason":"review"}
+            policy["save_reviewed_exceptions"](saved,source.read_text(),[entry])
+            control=Mock()
+            revision="a"*32
+            control.status.return_value={"process":{"state":"running"},"controls_enabled":True,
+                "recovery_required":False,"approved_rules":{123:fp},"policy_revision":revision,
+                "active_exceptions":[]}
+            args=dict(source=source,saved=saved,revision=revision)
+            current,desired=adapter["scoped_preview"](control,**args)
+            self.assertEqual(current,[])
+            self.assertEqual(desired,[dict(entry,fingerprint=fp)])
+            control.apply_approvals.assert_not_called()
+            key=b"test-key"
+            seal=adapter["scoped_seal"](key,"csrf",revision,desired)
+            confirm=dict(**args,csrf="csrf",seal=seal,key=key)
+            with self.assertRaises(PermissionError):
+                adapter["scoped_confirm"](control,**dict(confirm,csrf="other"))
+            policy["save_reviewed_exceptions"](saved,source.read_text(),[dict(entry,reason="edited")])
+            with self.assertRaises(PermissionError):
+                adapter["scoped_confirm"](control,**confirm)
+            control.apply_approvals.assert_not_called()
+            policy["save_reviewed_exceptions"](saved,source.read_text(),[entry])
+            adapter["scoped_confirm"](control,**confirm)
+            control.apply_approvals.assert_called_once_with({123:fp},expected_revision=revision,exceptions=desired)
+
 if __name__=="__main__": unittest.main()
 
