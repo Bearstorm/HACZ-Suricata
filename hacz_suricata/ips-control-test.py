@@ -116,6 +116,21 @@ class ControlTests(unittest.TestCase):
         c.execute("deactivate")
         self.assertEqual(c.status()["policy_state"],"detection")
 
+    def test_stale_policy_revision(self):
+        approve=Mock(return_value=[])
+        c=Control(self.controller,enabled=True,launch=self.launch,
+                  deactivate=self.deactivate,approve=approve)
+        self.launch.side_effect=lambda:self.controller.status.configure_mock(return_value={"state":"running"})
+        c.execute("start")
+        revision=c.status()["policy_revision"]
+        c.apply_approvals({123:"a"*64},expected_revision=revision)
+        with self.assertRaises(RuntimeError):
+            c.apply_approvals({},expected_revision=revision)
+        approve.assert_called_once_with({123:"a"*64})
+        current=c.status()["policy_revision"]
+        c.execute("deactivate")
+        self.assertNotEqual(c.status()["policy_revision"],current)
+
     def test_shutdown_only_stops_owned_process(self):
         c=self.control(False)
         c.shutdown()
