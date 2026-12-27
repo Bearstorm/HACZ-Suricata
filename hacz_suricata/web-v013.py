@@ -174,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
         return runpy.run_path("/opt/hacz-ips/ips-controls-panel.py")["render"](
             status, identity, token, enabled=status.get("controls_enabled") is True,
             deactivate_available=status.get("deactivation_available") is True)
-    def ips_post(self):
+    def ips_post(self, approvals=False):
         identity, token = self.ips_context()
         if not identity:
             return self.send(403,"Forbidden")
@@ -185,14 +185,14 @@ class Handler(BaseHTTPRequestHandler):
             if not lengths[0].isascii() or not lengths[0].isdigit():
                 raise ValueError()
             size=int(lengths[0])
-            if not 0<size<=1024:
+            if not 0<size<=(16384 if approvals else 1024):
                 raise ValueError()
             body=self.rfile.read(size)
             if len(body)!=size:
                 raise ValueError()
         except (ValueError,OSError):
             return self.send(400,"Invalid request")
-        code=runpy.run_path("/opt/hacz-ips/ips-http-adapter.py")["handle"](
+        code=runpy.run_path("/opt/hacz-ips/ips-http-adapter.py")["handle_approvals" if approvals else "handle"](
             self.ips_control, method="POST", peer=self.client_address[0],
             headers=self.headers, body=body, expected_csrf=token, trusted_supervisor=True)
         if code==204:
@@ -236,6 +236,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403,"Forbidden")
         if self.path == "/ips/action":
             return self.ips_post()
+        if self.path == "/ips/approvals":
+            return self.ips_post(approvals=True)
         if self.path != "/":
             return self.send(404,"Not found")
         try:
