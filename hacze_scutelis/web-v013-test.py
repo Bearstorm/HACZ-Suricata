@@ -10,6 +10,16 @@ import threading
 from pathlib import Path
 from urllib.parse import urlencode
 
+import yaml
+
+manifest = yaml.safe_load(Path(__file__).with_name("config.yaml").read_text())
+assert manifest.get("hassio_api") is True
+assert manifest.get("hassio_role") == "default"
+assert manifest.get("homeassistant_api") is True
+assert manifest["options"]["mode"] == "ids"
+assert manifest["options"]["live_capture"] is False
+assert manifest["options"]["confirm_inline"] is False
+
 m = runpy.run_path(str(Path(__file__).with_name("web-v013.py")))
 for version in ("2026.12.2","2026.12.4","2026.12.10","2027.1.0","2030.12.1"):
     assert m["supported_supervisor_version"](version),version
