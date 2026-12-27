@@ -86,7 +86,7 @@ def ips_history_view(query="", root=None):
     except (OSError,ValueError,TypeError):
         return "<p>IPS history unavailable / História IPS nedostupná</p>"
 
-def page(accept_language="",history_query=""):
+def page(accept_language="",history_query="",controls_html=""):
     opts, sel = settings(accept_language)
     sk = opts["language"] == "sk"
     theme = Selection(ROOT / "status/theme", "auto").read()
@@ -96,7 +96,7 @@ def page(accept_language="",history_query=""):
         return slovak if sk else en
     def e(value):
         return html.escape(str(value if value is not None else "—"), quote=True)
-    ips_html = ips_panel(t,e) + ips_runtime_panel(t,e)
+    ips_html = ips_panel(t,e) + ips_runtime_panel(t,e) + controls_html
     history_form = '<form method="get" action="./#ips-history"><label>Verdict / Výsledok<select name="verdict"><option value="all">All / Všetky</option><option value="blocked">Blocked / Zablokované</option><option value="detected">Detected / Detekované</option><option value="unknown">Unknown / Neznáme</option></select></label><label>IP<input name="ip" maxlength="64"></label><label>From / Od (ISO 8601)<input name="since" maxlength="40"></label><label>Until / Do (ISO 8601)<input name="until" maxlength="40"></label><label>Severity / Závažnosť<input type="number" name="severity" min="1" max="4"></label><label>SID<input type="number" name="signature_id" min="1" max="4294967295"></label><button type="submit">Filter / Filtrovať</button></form>'
     ips_history_html=history_form+ips_history_view(history_query)
     net = preflight["check"](dict(opts, capture_interface=sel.read()))
@@ -152,6 +152,57 @@ def page(accept_language="",history_query=""):
             +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("Experimental IPS","Experimentálne IPS")+'</h2><p>'+t("Passive IDS remains active according to existing settings. Inline activation is not available in this build.","Pasívne IDS zostáva podľa existujúcich nastavení. Aktivácia inline IPS v tejto zostave nie je dostupná.")+'</p>'+ips_html+'</section><section id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></html>')
 
 class Handler(BaseHTTPRequestHandler):
+    # Explicit injection only: the existing entrypoint never enables IPS.
+    ips_control = None
+    ips_trusted_supervisor = False
+    def ips_context(self):
+        if self.ips_control is None or self.ips_trusted_supervisor is not True:
+            return None, ""
+        identity = runpy.run_path("/opt/hacz-ips/ips-ingress-auth.py")["principal"](
+            self.client_address[0], self.headers, trusted_supervisor=True)
+        if not identity or identity.get("admin") is not True:
+            return None, ""
+        import hmac
+        token = hmac.new(TOKEN.encode(), ("ips:"+identity["id"]).encode(), "sha256").hexdigest()
+        return identity, token
+    def ips_controls(self):
+        identity, token = self.ips_context()
+        if not identity:
+            return ""
+        status = self.ips_control.status()
+        return runpy.run_path("/opt/hacz-ips/ips-controls-panel.py")["render"](
+            status, identity, token, enabled=status.get("controls_enabled") is True,
+            deactivate_available=status.get("deactivation_available") is True)
+    def ips_post(self):
+        identity, token = self.ips_context()
+        if not identity:
+            return self.send(403,"Forbidden")
+        try:
+            lengths=self.headers.get_all("Content-Length",[])
+            if len(lengths)!=1 or self.headers.get("Transfer-Encoding") is not None:
+                raise ValueError()
+            if not lengths[0].isascii() or not lengths[0].isdigit():
+                raise ValueError()
+            size=int(lengths[0])
+            if not 0<size<=1024:
+                raise ValueError()
+            body=self.rfile.read(size)
+            if len(body)!=size:
+                raise ValueError()
+        except (ValueError,OSError):
+            return self.send(400,"Invalid request")
+        code=runpy.run_path("/opt/hacz-ips/ips-http-adapter.py")["handle"](
+            self.ips_control, method="POST", peer=self.client_address[0],
+            headers=self.headers, body=body, expected_csrf=token, trusted_supervisor=True)
+        if code==204:
+            self.send_response(303)
+            self.send_header("Location","../#ips")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Content-Length","0")
+            self.end_headers()
+        else:
+            self.send(code,"IPS action rejected")
+
     def setup(self):
         super().setup()
         self.connection.settimeout(10)
@@ -176,12 +227,14 @@ class Handler(BaseHTTPRequestHandler):
             target=urlsplit(self.path)
             if target.path!="/" or target.netloc or target.scheme:
                 return self.send(404,"Not found")
-            self.send(200,page(self.headers.get("Accept-Language",""),target.query))
+            self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls()))
         except (OSError, ValueError, TypeError, KeyError):
             self.send(503,"Configuration unavailable / Konfigurácia nedostupná")
     def do_POST(self):
         if not self.allowed():
             return self.send(403,"Forbidden")
+        if self.path == "/ips/action":
+            return self.ips_post()
         if self.path != "/":
             return self.send(404,"Not found")
         try:
