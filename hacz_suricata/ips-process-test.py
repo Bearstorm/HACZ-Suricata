@@ -158,4 +158,31 @@ class ProcessTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             Controller().start_candidate("config","rules","directory")
 
+    def test_unexpected_exit_latches_even_zero(self):
+        for code in (0,7,-9):
+            with self.subTest(code=code):
+                child=Mock()
+                child.poll.return_value=code
+                spawn=Mock(return_value=child)
+                controller=Controller(spawn=spawn)
+                controller.start(["test"],validated=True)
+                self.assertTrue(controller.recovery_required())
+                controller.stop()
+                with self.assertRaises(RuntimeError):
+                    controller.start(["test"],validated=True)
+                spawn.assert_called_once()
+                self.assertTrue(controller.acknowledge_recovery())
+                self.assertFalse(controller.recovery_required())
+                self.assertFalse(controller.acknowledge_recovery())
+                child.poll.return_value=None
+                controller.start(["test"],validated=True)
+                self.assertEqual(spawn.call_count,2)
+
+    def test_running_engine_refuses_acknowledgement(self):
+        self.controller.start([sys.executable,"-c","import time; time.sleep(60)"],validated=True)
+        with self.assertRaises(RuntimeError):
+            self.controller.acknowledge_recovery()
+        self.controller.stop()
+        self.assertFalse(self.controller.recovery_required())
+
 if __name__=="__main__": unittest.main()
