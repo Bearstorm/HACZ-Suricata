@@ -304,6 +304,8 @@ if __name__ == "__main__":
     print(f"HACZ INGRESS PORT {port}", flush=True)
     server.timeout = 2
     running = True
+    import time
+    next_storage_check=0
     def shutdown(*_):
         global running
         running = False
@@ -312,6 +314,11 @@ if __name__ == "__main__":
     try:
         while running:
             server.handle_request()
+            now=time.monotonic()
+            if now>=next_storage_check:
+                next_storage_check=now+15
+                if Handler.ips_control.status()["process"]["state"]=="running":
+                    Handler.ips_control.storage_check()
             if os.environ.get("HACZ_HEARTBEAT"):
                 Path(os.environ["HACZ_HEARTBEAT"]).write_text("alive")
     finally:
