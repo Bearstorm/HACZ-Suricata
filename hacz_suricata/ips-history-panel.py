@@ -16,4 +16,11 @@ def render(path, *, verdict="all", ip=None, since=None, until=None, severity=Non
         return "<p>Žiadne zodpovedajúce udalosti IPS</p>"
     headings=("Čas","Výsledok","Zdroj","Cieľ","Pravidlo","SID","Závažnosť")
     keys=("timestamp","verdict","source_ip","destination_ip","signature","signature_id","severity")
-    return '<div style="overflow-x:auto"><table><thead><tr>'+''.join('<th>'+e(v)+'</th>' for v in headings)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+e(labels.get(row.get(k),"Neznáme") if k=="verdict" else row.get(k,""))+'</td>' for k in keys)+'</tr>' for row in rows)+'</tbody></table></div>'
+    def cell(row,k):
+        if k=="signature":
+            detail="".join("<p>"+e(label)+": "+e(row.get(key) or "—")+"</p>" for label,key in (("Protokol","protocol"),("Zdrojový port","source_port"),("Cieľový port","destination_port"),("Kategória","category"),("Akcia pravidla","rule_action")))
+            sid=str(row.get("signature_id",""))
+            link=(\'<p><a href="./?rule_search=\'+sid+\'#ips">Vyhľadať pravidlo</a></p>\') if sid.isascii() and sid.isdigit() and 1<=int(sid)<=4294967295 and len(sid)<=10 else ""
+            return "<details><summary>"+e(row.get(k,""))+"</summary>"+detail+link+"</details>"
+        return e(labels.get(row.get(k),"Neznáme") if k=="verdict" else row.get(k,""))
+    return '<div style="overflow-x:auto"><table><thead><tr>'+''.join('<th>'+e(v)+'</th>' for v in headings)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+cell(row,k)+'</td>' for k in keys)+'</tr>' for row in rows)+'</tbody></table></div>'
