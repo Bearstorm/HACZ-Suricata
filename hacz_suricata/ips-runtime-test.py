@@ -72,6 +72,7 @@ class CoordinatorTests(unittest.TestCase):
             process=Mock()
             process.status.return_value={"state":"stopped"}
             process.recovery_required.return_value=False
+            process.start_candidate.side_effect=lambda *args,**kwargs: kwargs["build_candidate"]()
             wait=Mock()
             runtime=Runtime(process,lambda:{"mode":"ips","confirm_inline":True,"inline_a":"a","inline_b":"b"},lambda:{"a":item,"b":item},root/"runtime",root/"source",root/"base",storage_ok=lambda:True,selftest_ok=lambda:True,wait=wait)
             runtime.start()
