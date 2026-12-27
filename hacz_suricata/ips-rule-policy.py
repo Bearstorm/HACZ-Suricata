@@ -167,3 +167,42 @@ def review_saved_exceptions(source, saved):
             state="missing" if current is None else "unchanged" if current==old else "changed"
         result.append(dict(entry,fingerprint=old,state=state))
     return result
+
+def save_reviewed_exceptions(path, source, entries):
+    """Persist reviewed drafts atomically; this does not change active rules."""
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+    records=exception_catalog(source,entries)
+    path=Path(path)
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=".exceptions-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as out:
+            json.dump(records,out,ensure_ascii=True,separators=(",",":"))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return records
+
+def load_reviewed_exceptions(path, source):
+    """Return saved drafts and their review status, never activate them."""
+    import json
+    import os
+    import stat
+    try:
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    except FileNotFoundError:
+        return []
+    with os.fdopen(fd,"r",encoding="utf-8") as handle:
+        info=os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size>262144:
+            raise ValueError("Invalid exception file")
+        raw=handle.read(262145)
+        if len(raw)>262144:
+            raise ValueError("Invalid exception file size")
+    return review_saved_exceptions(source,json.loads(raw))
