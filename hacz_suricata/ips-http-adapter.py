@@ -31,7 +31,7 @@ def handle(control, *, method, peer, headers, body, expected_csrf, trusted_super
     except (OSError,subprocess.SubprocessError):
         return 503
 
-def handle_approvals(control, *, method, peer, headers, body, expected_csrf, trusted_supervisor=False, require_revision=False, require_seal=False):
+def handle_approvals(control, *, method, peer, headers, body, expected_csrf, trusted_supervisor=False, require_revision=False, require_seal=False, seal_key=None):
     """Apply a complete reviewed policy via an authenticated, bounded request."""
     if method!="POST":
         return 405
@@ -63,7 +63,7 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
                 return 400
             if require_seal:
                 seal=fields.get("seal",[])
-                if len(seal)!=1 or not secrets.compare_digest(seal[0].encode(),policy_seal(expected_csrf,revision[0],approvals).encode()):
+                if not seal_key or len(seal)!=1 or not secrets.compare_digest(seal[0].encode(),policy_seal(seal_key,expected_csrf,revision[0],approvals).encode()):
                     return 403
             control.apply_approvals(approvals,expected_revision=revision[0])
         else:
@@ -78,9 +78,9 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
     except (OSError,subprocess.SubprocessError):
         return 503
 
-def policy_seal(csrf, revision, approvals):
-    payload=json.dumps(["ips-preview-v1",revision,sorted(approvals.items())],separators=(",",":")).encode()
-    return hmac.new(csrf.encode(),payload,hashlib.sha256).hexdigest()
+def policy_seal(key, csrf, revision, approvals):
+    payload=json.dumps(["ips-preview-v1",csrf,revision,sorted(approvals.items())],separators=(",",":")).encode()
+    return hmac.new(key,payload,hashlib.sha256).hexdigest()
 
 def preview(control, *, peer, headers, body, expected_csrf, trusted_supervisor, source):
     """Validate a batch against the exact running snapshot; never reload rules."""
