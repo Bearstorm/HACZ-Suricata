@@ -1,4 +1,4 @@
-"""Read-only runtime readiness; never starts an inline engine."""
+"""Runtime coordination and read-only readiness for inline IPS."""
 import json
 import runpy
 import subprocess
@@ -81,6 +81,23 @@ class Runtime:
             raise RuntimeError("No owned engine")
         emergency=runpy.run_path(str(HERE/"ips-emergency.py"))["deactivate"]
         return emergency(self.snapshot,self.config,self.rules,self.socket)
+
+def addon_control(root=Path("/data"), *, enabled=False, reader=None):
+    """Use the same persistent ownership lock as passive IDS.
+    No engine starts until the authorized control explicitly requests it.
+    """
+    root=Path(root)
+    root.joinpath("status").mkdir(parents=True,exist_ok=True)
+    Process=runpy.run_path(str(HERE/"ips-process.py"))["ProcessController"]
+    Control=runpy.run_path(str(HERE/"ips-control.py"))["Control"]
+    process=Process(lock_path=root/"status/capture-owner.lock")
+    storage=runpy.run_path("/storage-guard-v011.py")["storage_status"]
+    runtime=Runtime(process,lambda:json.loads((root/"options.json").read_text()),
+                    reader or inventory,root/"ips-runtime",root/"rules/suricata.rules",
+                    Path("/etc/suricata/suricata.yaml"),
+                    storage_ok=lambda:storage(root)["storage_ok"],
+                    selftest_ok=lambda:(root/"last_selftest").is_file())
+    return Control(process,enabled=enabled,launch=runtime.start,deactivate=runtime.deactivate)
 
 if __name__=="__main__":
     try:
