@@ -114,5 +114,22 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("bez aktivácie",markup)
         self.assertNotIn('action="./ips/approvals"',markup)
 
+    def test_saved_approval_draft(self):
+        import tempfile
+        module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+        approved={1:module["fingerprint"](A)}
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"approvals.json"
+            self.assertEqual(module["load_approval_draft"](path,A),[])
+            rows=module["save_approval_draft"](path,A,approved)
+            self.assertEqual(rows[0]["state"],"unchanged")
+            changed=A.replace("rev:1","rev:2")
+            self.assertEqual(module["load_approval_draft"](path,changed)[0]["state"],"review_required")
+            with self.assertRaises(ValueError):
+                module["save_approval_draft"](path,changed,approved)
+            self.assertEqual(module["load_approval_draft"](path,A),rows)
+            module["save_approval_draft"](path,A,{})
+            self.assertEqual(module["load_approval_draft"](path,A),[])
+
 if __name__=="__main__":
     unittest.main()
