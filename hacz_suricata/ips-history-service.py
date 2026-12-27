@@ -84,7 +84,49 @@ def rotate_consumed(log_dir,cursor,*,limit=64*1024**2,reopen=None):
         return False
     return True
 
-def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30,rotate_bytes=64*1024**2,reopen=None):
+def pressure_redirect(log_dir,root,pressure,*,reopen=None):
+    """Preserve existing bytes; redirect future EVE writes only.
+    The fixed /dev/null link is also the persistent pause marker.
+    Reopen is lazy in Suricata 7; never signal or stop the engine.
+    """
+    eve=log_dir/"eve.json"
+    saved=log_dir/"eve.json.pressure"
+    retry=root/"pressure.retry"
+    if eve.is_symlink() and os.readlink(eve)!="/dev/null":
+        raise ValueError("Unexpected EVE symlink")
+    paused=eve.is_symlink()
+    if not ((log_dir/"command.sock").is_socket() or reopen is not None):
+        return paused
+    changed=False
+    if pressure and not paused:
+        if eve.exists():
+            if not eve.is_file() or saved.exists() or saved.is_symlink():
+                raise RuntimeError("Cannot preserve EVE during pressure")
+            eve.rename(saved)
+        eve.symlink_to("/dev/null")
+        paused=True
+        changed=True
+    elif not pressure and paused:
+        # Keep the paused target until the preserved inode is closed.
+        if saved.exists() and inode_open(saved.stat()):
+            pressure=True
+        else:
+            eve.unlink()
+            paused=False
+            changed=True
+    if changed or paused or retry.exists():
+        now=time.time()
+        if changed or not retry.exists() or not 0<=now-retry.stat().st_mtime<30:
+            retry.touch()
+            try:
+                request_reopen(log_dir,reopen)
+            except (OSError,subprocess.SubprocessError,RuntimeError,ValueError):
+                return paused
+            if not paused:
+                retry.unlink(missing_ok=True)
+    return paused
+
+def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30,rotate_bytes=64*1024**2,reopen=None,pressure_limit=None):
     root=Path(state_dir)
     try:
         root.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -99,29 +141,40 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                 eve=log_dir/"eve.json"
                 pending=log_dir/"eve.json.pending"
                 cursor=root/"cursor.json"
-                target=pending if pending.is_file() else eve
+                saved=log_dir/"eve.json.pressure"
+                if pressure_limit is not None:
+                    free=shutil.disk_usage(root).free
+                    used=sum(p.stat().st_size for p in (eve,pending,saved) if not p.is_symlink() and p.is_file())
+                    paused=pressure_redirect(log_dir,root,free<min_free or used>=pressure_limit,reopen=reopen)
+                else:
+                    paused=False
+                target=pending if pending.is_file() else saved if saved.is_file() else eve
+                if target.is_symlink():
+                    if paused and os.readlink(target)=="/dev/null":
+                        return {"state":"logging_paused","events":0}
+                    raise ValueError("Unsafe EVE path")
                 result=collect(target,database,cursor,min_free=min_free,max_rows=max_rows,retention_days=retention_days)
                 if result["state"]=="storage_guard":
                     # No SQLite writes under pressure. Reclaim only a closed
                     # pending inode whose full ingestion was already committed.
-                    if target==pending and fully_consumed(pending,cursor) and not inode_open(pending.stat()):
-                        size=pending.stat().st_size
-                        pending.unlink()
+                    if target in (pending,saved) and fully_consumed(target,cursor) and not inode_open(target.stat()):
+                        size=target.stat().st_size
+                        target.unlink()
                         cursor.unlink(missing_ok=True)
                         (root/"reopen.retry").unlink(missing_ok=True)
                         result["reclaimed_bytes"]=size
-                    elif target==eve and fully_consumed(eve,cursor) and ((log_dir/"command.sock").is_socket() or reopen is not None):
+                    elif not paused and target==eve and fully_consumed(eve,cursor) and ((log_dir/"command.sock").is_socket() or reopen is not None):
                         rotate_consumed(log_dir,cursor,limit=1,reopen=reopen)
                         if pending.exists():
                             (root/"reopen.retry").touch()
                     return result
                 if result["state"]!="ok":
                     return result
-                if target==pending:
+                if target in (pending,saved):
                     retry=root/"reopen.retry"
                     # Do not discard a renamed file while any process still has it open.
                     # The addon runs in its own PID namespace.
-                    info=pending.stat()
+                    info=target.stat()
                     opened=inode_open(info)
                     if not opened and (result.get("offset")!=info.st_size or result.get("skipping")):
                         # Only a closed inode can have a terminal incomplete record.
@@ -129,7 +182,7 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                         offset=result.get("offset",0)
                         remaining=info.st_size-offset
                         if 0<=remaining<=65536:
-                            with pending.open("rb") as tail:
+                            with target.open("rb") as tail:
                                 tail.seek(offset)
                                 data=tail.read(65537)
                             if b"\n" not in data and len(data)==remaining:
@@ -149,7 +202,7 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                                 result["skipping"]=False
                     if not opened and result.get("offset")==info.st_size and not result.get("skipping"):
                         cursor.unlink(missing_ok=True)
-                        pending.unlink()
+                        target.unlink()
                         retry.unlink(missing_ok=True)
                     elif opened:
                         # Rate-limit retries across worker restarts; preserve pending on failure.
@@ -163,11 +216,13 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                         result["state"]="rotation_pending"
                     elif result.get("offset")!=info.st_size or result.get("skipping"):
                         result["state"]="rotation_draining"
-                elif (log_dir/"command.sock").is_socket() or reopen is not None:
+                elif not paused and ((log_dir/"command.sock").is_socket() or reopen is not None):
                     rotate_consumed(log_dir,cursor,limit=rotate_bytes,reopen=reopen)
                     if pending.exists():
                         (root/"reopen.retry").touch()
                         result["state"]="rotation_pending"
+                if paused:
+                    result["logging_paused"]=True
                 return result
             except FileNotFoundError:
                 if database.is_file() and shutil.disk_usage(root).free>=min_free:
@@ -175,17 +230,18 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                 return {"state":"waiting_for_eve","events":0}
     except FileNotFoundError:
         return {"state":"waiting_for_eve","events":0}
-    except (OSError,ValueError,sqlite3.Error):
+    except (OSError,ValueError,RuntimeError,sqlite3.Error):
         return {"state":"history_error","events":0}
 def main():
     if len(sys.argv)!=3:
         raise SystemExit("Usage: ips-history-service.py LOG_DIR STATE_DIR")
     last=None
     while True:
-        status=tick(sys.argv[1],sys.argv[2])
-        if status["state"]!=last:
-            print("IPS history: "+status["state"],flush=True)
-            last=status["state"]
+        status=tick(sys.argv[1],sys.argv[2],pressure_limit=1024**3)
+        state=status["state"]+("; logging paused" if status.get("logging_paused") else "")
+        if state!=last:
+            print("IPS history: "+state,flush=True)
+            last=state
         if status.get("oversized",0) or status.get("invalid",0):
             print("IPS history: skipped oversized=%d invalid=%d" % (status.get("oversized",0),status.get("invalid",0)),flush=True)
         if status.get("reclaimed_bytes"):
