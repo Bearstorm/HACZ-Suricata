@@ -54,6 +54,49 @@ class PanelTests(unittest.TestCase):
             self.assertIn("nedostupná",view("unknown=1",root))
             self.assertEqual(service["tick"](logs,state,min_free=10**30)["state"],"storage_guard")
             self.assertIn("Zablokované",view("",root))
+    def test_rotation_open_inode_and_retry(self):
+        service=runpy.run_path("/opt/hacz-ips/ips-history-service.py")
+        store=runpy.run_path("/opt/hacz-ips/ips-history-store.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            logs=root/"logs"
+            logs.mkdir()
+            state=root/"history"
+            eve=logs/"eve.json"
+            pending=logs/"eve.json.pending"
+            def event(sid):
+                return json.dumps({"timestamp":datetime.now(timezone.utc).isoformat(),
+                    "event_type":"alert","alert":{"signature_id":sid,"action":"allowed"}})+"\n"
+            eve.write_text(event(101))
+            attempts=[]
+            def reopen():
+                attempts.append(1)
+                if len(attempts)==1:
+                    return False
+                eve.write_text(event(103))
+                return True
+            def tick(**kw):
+                return service["tick"](logs,state,min_free=0,rotate_bytes=1,reopen=reopen,**kw)
+            with eve.open("a") as old:
+                self.assertEqual(tick()["state"],"rotation_pending")
+                self.assertTrue(pending.exists())
+                old.write(event(102))
+                old.flush()
+                self.assertEqual(tick()["state"],"rotation_pending")
+                self.assertEqual(len(attempts),1)
+                (state/"reopen.retry").unlink()
+                self.assertEqual(tick()["state"],"rotation_pending")
+                self.assertEqual(len(attempts),2)
+                self.assertTrue(pending.exists())
+                self.assertTrue(eve.exists())
+            self.assertEqual(tick()["state"],"ok")
+            self.assertFalse(pending.exists())
+            self.assertFalse((state/"cursor.json").exists())
+            result=service["tick"](logs,state,min_free=0)
+            self.assertEqual(result["events"],1)
+            rows=store["read"](state/"history.sqlite")
+            self.assertEqual({row["signature_id"] for row in rows},{"101","102","103"})
+
 class HandlerTests(unittest.TestCase):
     def setUp(self):
         import io
