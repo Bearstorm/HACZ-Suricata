@@ -18,6 +18,17 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(m["read"](p,"detected"),[])
             m["ingest"](p,[],retention_days=1,now=now+timedelta(days=3))
             self.assertEqual(m["read"](p),[])
+    def test_blocked_priority_with_age_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"history.sqlite"
+            now=datetime.now(timezone.utc)
+            events=[{"timestamp":(now-timedelta(hours=i)).isoformat(),
+                     "verdict":v,"signature_id":str(i)}
+                    for i,v in enumerate(("detected","unknown","blocked","blocked"))]
+            m["ingest"](p,events,max_rows=2,now=now)
+            self.assertEqual([x["signature_id"] for x in m["read"](p)],["2","3"])
+            m["ingest"](p,[],max_rows=2,retention_days=1,now=now+timedelta(days=2))
+            self.assertEqual(m["read"](p),[])
     def test_invalid(self):
         with self.assertRaises(ValueError): m["ingest"]("unused",[],max_rows=0)
         with self.assertRaises(ValueError): m["read"]("unused",limit=201)
