@@ -80,4 +80,4 @@ COPY capture-metrics-v014.py /capture-metrics-v014.py
 COPY alert-history-v014.py /alert-history-v014.py
 
 # Experimental diagnostic modules only; existing IDS entrypoint remains unchanged.
-COPY ips-preflight.py ips-inventory.py ips-inline-config.py ips-rule-policy.py ips-rule-stage.py ips-emergency.py ips-runtime.py ips-launch-plan.py ips-full-config.py ips-process.py /opt/hacz-ips/
+COPY ips-preflight.py ips-inventory.py ips-inline-config.py ips-rule-policy.py ips-rule-stage.py ips-emergency.py ips-runtime.py ips-launch-plan.py ips-full-config.py ips-process.py ips-start-validation.py ips-owner.py /opt/hacz-ips/
