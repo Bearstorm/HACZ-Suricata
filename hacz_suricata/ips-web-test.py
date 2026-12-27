@@ -54,5 +54,78 @@ class PanelTests(unittest.TestCase):
             self.assertIn("nedostupná",view("unknown=1",root))
             self.assertEqual(service["tick"](logs,state,min_free=10**30)["state"],"storage_guard")
             self.assertIn("Zablokované",view("",root))
+class HandlerTests(unittest.TestCase):
+    def setUp(self):
+        import io
+        from email.message import Message
+        from unittest.mock import Mock
+        self.handler=object.__new__(web["Handler"])
+        h=self.handler
+        h.client_address=("172.30.32.2",12345)
+        h.headers=Message()
+        h.headers["X-Remote-User-Id"]="a"*32
+        h.headers["X-Remote-User-Groups"]="system-admin"
+        h.headers["Content-Type"]="application/x-www-form-urlencoded"
+        h.send=Mock()
+        h.send_response=Mock()
+        h.send_header=Mock()
+        h.end_headers=Mock()
+        h.path="/ips/action"
+        self.engine=Mock()
+        self.engine.status.return_value={"state":"running","exit_code":None}
+        self.engine.recovery_required.return_value=False
+        Control=runpy.run_path("/opt/hacz-ips/ips-control.py")["Control"]
+        self.control=Control(self.engine,enabled=True)
+        h.ips_control=self.control
+        h.ips_trusted_supervisor=True
+
+    def submit(self,body):
+        import io
+        h=self.handler
+        if "Content-Length" in h.headers:
+            del h.headers["Content-Length"]
+        h.headers["Content-Length"]=str(len(body))
+        h.rfile=io.BytesIO(body)
+        h.do_POST()
+
+    def test_default_disabled(self):
+        self.handler.ips_trusted_supervisor=False
+        self.assertEqual(self.handler.ips_controls(),"")
+        self.submit(b"action=stop")
+        self.handler.send.assert_called_once_with(403,"Forbidden")
+        self.engine.stop.assert_not_called()
+
+    def test_admin_action(self):
+        h=self.handler
+        identity,token=h.ips_context()
+        self.assertEqual(identity["id"],"a"*32)
+        self.assertIn('value="stop"',h.ips_controls())
+        self.submit(("action=stop&confirm=stop&csrf="+token).encode())
+        h.send_response.assert_called_once_with(303)
+        self.engine.stop.assert_called_once_with()
+
+    def test_token_bound_to_user(self):
+        h=self.handler
+        _,token=h.ips_context()
+        h.headers.replace_header("X-Remote-User-Id","b"*32)
+        self.submit(("action=stop&confirm=stop&csrf="+token).encode())
+        h.send.assert_called_once_with(403,"IPS action rejected")
+        self.engine.stop.assert_not_called()
+
+    def test_nonadmin(self):
+        h=self.handler
+        h.headers.replace_header("X-Remote-User-Groups","system-users")
+        self.assertEqual(h.ips_controls(),"")
+        self.submit(b"action=stop")
+        h.send.assert_called_once_with(403,"Forbidden")
+        self.engine.stop.assert_not_called()
+
+    def test_transfer_encoding_denied(self):
+        h=self.handler
+        h.headers["Transfer-Encoding"]="chunked"
+        self.submit(b"action=stop")
+        h.send.assert_called_once_with(400,"Invalid request")
+        self.engine.stop.assert_not_called()
+
 if __name__=="__main__": unittest.main()
 
