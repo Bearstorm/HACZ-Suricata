@@ -79,5 +79,32 @@ class PolicyTests(unittest.TestCase):
                 module["remove_saved_exception"](path,changed,"bypass_ip","2001:db8::1",None)
             self.assertEqual(module["load_reviewed_exceptions"](path,changed),remaining)
 
+    def test_add_preserves_stale_fingerprint(self):
+        import tempfile
+        module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+        a={"kind":"rule_ip","ip":"192.0.2.1","sid":1,"reason":"False positive"}
+        b={"kind":"bypass_ip","ip":"2001:db8::1","sid":None,"reason":"Trusted host"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"exceptions.json"
+            original=module["save_reviewed_exceptions"](path,A,[a])
+            changed=A.replace("rev:1","rev:2")
+            rows=module["add_saved_exception"](path,changed,b)
+            self.assertEqual(len(rows),2)
+            self.assertEqual(rows[0]["state"],"changed")
+            self.assertEqual(rows[0]["fingerprint"],original[0]["fingerprint"])
+            self.assertEqual(rows[1]["state"],"requires_explicit_review")
+            with self.assertRaises(ValueError):
+                module["add_saved_exception"](path,changed,b)
+            self.assertEqual(module["load_reviewed_exceptions"](path,changed),rows)
+
+    def test_exception_table_escapes_reason(self):
+        render=runpy.run_path(str(Path(__file__).with_name("ips-controls-panel.py")))["render_exception_drafts"]
+        markup=render([{"kind":"rule_ip","ip":"192.0.2.1","sid":1,"reason":"<script>bad</script>","state":"changed"}])
+        self.assertIn("IP + SID",markup)
+        self.assertIn("&lt;script&gt;",markup)
+        self.assertNotIn("<script>",markup)
+        self.assertIn("nie sú aplikované",markup)
+        self.assertIn("Žiadne uložené výnimky",render([]))
+
 if __name__=="__main__":
     unittest.main()
