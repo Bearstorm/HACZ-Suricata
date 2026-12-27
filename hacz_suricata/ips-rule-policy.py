@@ -326,11 +326,13 @@ def render_exception_policy(source, approvals, saved):
     scoped={}
     for row in rows:
         if row["kind"]=="rule_ip":
+            if approvals.get(row["sid"])!=row["fingerprint"]:
+                raise ValueError("Exception requires a matching approval")
             scoped.setdefault(row["sid"],set()).add(row["ip"])
     result=[]
     for line in rendered.splitlines():
         ids=SID.findall(line)
-        if not line.startswith("drop ") or len(ids)!=1 or int(ids[0]) not in scoped:
+        if not re.match(r"^drop\s+",line) or len(ids)!=1 or int(ids[0]) not in scoped:
             result.append(line)
             continue
         header,sep,options=line.partition("(")

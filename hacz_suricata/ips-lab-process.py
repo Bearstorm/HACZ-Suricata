@@ -118,7 +118,27 @@ with (directory/"process.log").open("w") as log:
             result=history["tick"](directory,state,min_free=0,pressure_limit=1024**3)
             assert result["state"]=="ok",result
         print("Repeated mixed inline traffic and concurrent history collection verified",flush=True)
-        (directory/"source.rules").write_bytes((directory/"test.rules").read_bytes())
+        # Exercise the real validation, reload and inline verdicts in the lab only.
+        run("ip","-n","haczright","addr","add","198.18.0.3/24","dev","right0")
+        run(*prefix,sys.executable,"-c","""
+import runpy,sys
+from pathlib import Path
+root=Path(sys.argv[1])
+policy=runpy.run_path("hacz_suricata/ips-rule-policy.py")
+apply=runpy.run_path("hacz_suricata/ips-emergency.py")["apply_reviewed"]
+first=(root/"test.rules").read_text().strip()
+second='alert icmp any any -> 198.18.0.3 any (msg:"HACZ OTHER SID"; itype:8; sid:990002; rev:1;)'
+source=first+chr(10)+second+chr(10)
+(root/"source.rules").write_text(source)
+rows=policy["exception_catalog"](source,[dict(kind="rule_ip",ip="198.18.0.1",sid=990001,reason="lab")])
+approvals={990001:policy["fingerprint"](first),990002:policy["fingerprint"](second)}
+assert apply(root/"source.rules",approvals,root/"config.yaml",root/"test.rules",root/"command.sock",exceptions=rows)==[]
+""",str(directory))
+        ping=["ip","netns","exec","haczleft","ping","-c","2","-W","2"]
+        run(*ping,"198.18.0.2")
+        run("ip","netns","exec","haczleft","arping","-c","1","-w","4","-I","left0","198.18.0.3")
+        assert subprocess.run(ping+["198.18.0.3"],timeout=10).returncode==1
+        print("Scoped SID exemption and independent drop verified",flush=True)
         run(*prefix,sys.executable,"hacz_suricata/ips-emergency.py",str(directory/"source.rules"),config,str(directory/"test.rules"),str(directory/"command.sock"))
         assert process.status()["state"]=="running"
         run("ip","netns","exec","haczleft","ping","-c","2","-W","2","198.18.0.2")

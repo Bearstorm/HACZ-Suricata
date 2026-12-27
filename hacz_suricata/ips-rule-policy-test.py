@@ -131,6 +131,18 @@ class PolicyTests(unittest.TestCase):
             module["save_approval_draft"](path,A,{})
             self.assertEqual(module["load_approval_draft"](path,A),[])
 
+    def test_scoped_tab_and_missing_approval(self):
+        module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+        rule=A.replace("alert ","alert\t")
+        entry=dict(kind="rule_ip",ip="192.0.2.1",sid=1,reason="review")
+        saved=module["exception_catalog"](rule,[entry])
+        for approvals in ({},{1:"0"*64}):
+            with self.assertRaises(ValueError):
+                module["render_exception_policy"](rule,approvals,saved)
+        result,stale=module["render_exception_policy"](rule,{1:saved[0]["fingerprint"]},saved)
+        self.assertEqual(stale,[])
+        self.assertEqual(result.count("[!192.0.2.1]"),2)
+
     def test_scoped_exception_candidate(self):
         module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
         source=A+"\n"+B

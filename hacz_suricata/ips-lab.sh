@@ -51,6 +51,7 @@ import runpy,sys
 read=runpy.run_path('hacz_suricata/ips-history.py')['read']
 events=read(sys.argv[1],verdict="blocked",limit=200)
 assert any(e["signature_id"]=="990001" and e["verdict"]=="blocked" for e in events), "Blocked event missing from standalone history"
+assert any(e["signature_id"]=="990002" for e in events), "Independent SID did not block"
 assert all(e["verdict"]=="blocked" for e in events)
 assert all(e["verdict"]=="detected" for e in read(sys.argv[1],verdict="detected"))
 print("Standalone IPS history verified against actual EVE verdicts",flush=True)
