@@ -97,6 +97,39 @@ class PanelTests(unittest.TestCase):
             rows=store["read"](state/"history.sqlite")
             self.assertEqual({row["signature_id"] for row in rows},{"101","102","103"})
 
+    def test_closed_pending_partial_tail(self):
+        service=runpy.run_path("/opt/hacz-ips/ips-history-service.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            logs=root/"logs"
+            logs.mkdir()
+            state=root/"history"
+            pending=logs/"eve.json.pending"
+            tail=b'{"event_type":"alert"'
+            pending.write_bytes(tail)
+            with pending.open("ab"):
+                self.assertEqual(service["tick"](logs,state,min_free=0,reopen=lambda:True)["state"],"rotation_pending")
+                self.assertTrue(pending.exists())
+            self.assertEqual(service["tick"](logs,state,min_free=10**30)["state"],"storage_guard")
+            self.assertTrue(pending.exists())
+            result=service["tick"](logs,state,min_free=0)
+            self.assertEqual(result["terminal_tail_bytes"],len(tail))
+            self.assertFalse(pending.exists())
+            self.assertEqual((state/"rotation-tail.bin").read_bytes(),tail)
+
+    def test_closed_pending_oversized_tail(self):
+        service=runpy.run_path("/opt/hacz-ips/ips-history-service.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            logs=root/"logs"
+            logs.mkdir()
+            state=root/"history"
+            pending=logs/"eve.json.pending"
+            pending.write_bytes(b"x"*70000)
+            result=service["tick"](logs,state,min_free=0)
+            self.assertEqual(result["oversized"],1)
+            self.assertFalse(pending.exists())
+
 class HandlerTests(unittest.TestCase):
     def setUp(self):
         import io
