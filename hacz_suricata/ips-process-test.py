@@ -84,6 +84,22 @@ class ProcessTests(unittest.TestCase):
             finally:
                 second.stop()
 
+    def test_busy_owner_prevents_candidate_creation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            lock=directory/"owner.lock"
+            first=Controller(lock_path=lock)
+            second=Controller(lock_path=lock)
+            build=Mock()
+            try:
+                first.start([sys.executable,"-c","import time; time.sleep(60)"],validated=True)
+                with self.assertRaises(BlockingIOError):
+                    second.start_candidate(directory/"config.yaml",directory/"test.rules",directory,build_candidate=build)
+                build.assert_not_called()
+                self.assertFalse((directory/"config.yaml").exists())
+            finally:
+                first.stop()
+
     def test_candidate_validation_under_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory=Path(tmp)
