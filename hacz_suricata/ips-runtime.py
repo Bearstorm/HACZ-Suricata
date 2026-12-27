@@ -40,6 +40,24 @@ class Runtime:
         self.snapshot=self.directory/"source.rules"
         self.socket=self.directory/"command.sock"
 
+    def activation_readiness(self):
+        try:
+            opts=self.options()
+            if opts.get("mode")!="ips":
+                return {"ready":False,"reason":"ips_not_requested"}
+            ready,reason=check(opts,self.reader())
+            if not ready:
+                return {"ready":False,"reason":reason}
+            if not self.storage_ok():
+                return {"ready":False,"reason":"storage_limit"}
+            if not self.selftest_ok():
+                return {"ready":False,"reason":"selftest_required"}
+            if not self.source.is_file() or self.source.stat().st_size==0:
+                return {"ready":False,"reason":"missing_rules"}
+            return {"ready":True,"reason":"ready"}
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError,subprocess.SubprocessError):
+            return {"ready":False,"reason":"preflight_error"}
+
     def start(self):
         if self.process.status()["state"]=="running" or self.process.recovery_required():
             raise RuntimeError("Engine already active or recovery required")
@@ -107,7 +125,7 @@ def addon_control(root=Path("/data"), *, enabled=False, reader=None):
                     Path("/etc/suricata/suricata.yaml"),
                     storage_ok=lambda:storage(root)["storage_ok"],
                     selftest_ok=lambda:(root/"last_selftest").is_file())
-    return Control(process,enabled=enabled,launch=runtime.start,deactivate=runtime.deactivate,approve=runtime.apply_approvals,storage_ok=runtime.storage_ok)
+    return Control(process,enabled=enabled,launch=runtime.start,deactivate=runtime.deactivate,approve=runtime.apply_approvals,storage_ok=runtime.storage_ok,readiness=runtime.activation_readiness)
 
 if __name__=="__main__":
     try:
