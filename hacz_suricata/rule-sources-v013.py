@@ -55,7 +55,15 @@ def download(selected, key, output, workspace, runner=invoke):
         runner(cmd + ["update-sources"])
         for name in selected:
             runner(cmd + ["enable-source", name], key if name == "et/pro" else None)
-        runner(cmd + ["--output", str(output), "--no-test"])
+        for attempt in range(3):
+            try:
+                runner(cmd + ["--output", str(output), "--no-test"])
+                break
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if attempt == 2:
+                    raise
+                print("HACZ RULE DOWNLOAD RETRY", attempt+1, file=sys.stderr, flush=True)
+                time.sleep(10*(attempt+1))
         if not (Path(output) / "suricata.rules").is_file() or not (Path(output) / "suricata.rules").stat().st_size:
             raise RuntimeError("Empty ruleset")
 
@@ -71,7 +79,15 @@ def diagnostic_download(selected, key, output, workspace, runner=invoke):
         runner(cmd + ["update-sources"])
         for name in selected:
             runner(cmd + ["enable-source", name], key if name == "et/pro" else None)
-        runner(cmd + ["--output", str(output), "--no-test"])
+        for attempt in range(3):
+            try:
+                runner(cmd + ["--output", str(output), "--no-test"])
+                break
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if attempt == 2:
+                    raise
+                print("HACZ RULE DOWNLOAD RETRY", attempt+1, file=sys.stderr, flush=True)
+                time.sleep(10*(attempt+1))
         combined, _ = diagnostics["inventory"](output / "suricata.rules")
         if not combined["active_rules"]:
             raise RuntimeError("Empty ruleset")
