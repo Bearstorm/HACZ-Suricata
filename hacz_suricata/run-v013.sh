@@ -9,6 +9,7 @@ rm -f /data/status/capture.json /data/last_selftest
 
 python3 /watchdog-v011.py capture 90 python3 /live-capture-v013.py &
 python3 /watchdog-v011.py collector 600 python3 /collector-runtime-v011.py &
+python3 /watchdog-v011.py ips-history 90 python3 /opt/hacz-ips/ips-history-service.py /data/ips-runtime /data/ips-history &
 
 python3 /watchdog-v011.py maintenance 4200 /maintenance-v013.sh &
 python3 /mqtt-optional-v013.py &
