@@ -37,4 +37,14 @@ class AdapterTests(unittest.TestCase):
         for error,status in ((PermissionError(),403),(RuntimeError(),409),(OSError(),503)):
             self.control.execute.side_effect=error
             self.assertEqual(self.call(),status)
+    def test_reviewed_policy_endpoint(self):
+        handle_approvals=runpy.run_path(str(Path(__file__).with_name("ips-http-adapter.py")))["handle_approvals"]
+        rule=b"123:"+b"a"*64
+        args=dict(method="POST",peer="172.30.32.2",headers=self.headers,body=b"confirm=apply&csrf=test&rule="+rule,expected_csrf="test",trusted_supervisor=True)
+        for changes,status in (({"trusted_supervisor":False},403),({"peer":"127.0.0.1"},403),({"body":b"confirm=apply&csrf=wrong"},403),({"body":args["body"]+b"&rule="+rule},400),({"body":b"confirm=apply&csrf=test&rule=123:bad"},400)):
+            self.assertEqual(handle_approvals(self.control,**dict(args,**changes)),status)
+        self.control.apply_approvals.assert_not_called()
+        self.assertEqual(handle_approvals(self.control,**args),204)
+        self.control.apply_approvals.assert_called_once_with({123:"a"*64})
+
 if __name__=="__main__": unittest.main()
