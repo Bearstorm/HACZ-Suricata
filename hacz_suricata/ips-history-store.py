@@ -39,7 +39,7 @@ def ingest(path, events, *, max_rows=10000, retention_days=30, now=None):
             fingerprint=hashlib.sha256(raw.encode()).hexdigest()
             db.execute("INSERT OR IGNORE INTO history VALUES (?,?,?,?)",(fingerprint,ts,safe["verdict"],raw))
         db.execute("DELETE FROM history WHERE ts<?",(cutoff,))
-        db.execute("DELETE FROM history WHERE fingerprint IN (SELECT fingerprint FROM history ORDER BY ts DESC,fingerprint DESC LIMIT -1 OFFSET ?)",(max_rows,))
+        db.execute("DELETE FROM history WHERE fingerprint IN (SELECT fingerprint FROM history ORDER BY (verdict='blocked') DESC,ts DESC,fingerprint DESC LIMIT -1 OFFSET ?)",(max_rows,))
     return True
 
 def read(path, verdict="all", limit=50, *, ip=None, since=None, until=None, severity=None, signature_id=None):
