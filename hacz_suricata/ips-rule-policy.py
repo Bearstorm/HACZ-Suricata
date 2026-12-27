@@ -313,3 +313,34 @@ def load_approval_draft(path, source):
             raise ValueError("Invalid approval record")
         approvals[row[0]]=row[1]
     return saved_approval_status(source,approvals)
+
+def render_exception_policy(source, approvals, saved):
+    """Compile explicit reviewed exceptions for candidate validation.
+    Scoped exceptions currently support only unambiguous any/any IP headers.
+    Never silently broaden an unsupported header or use a pass rule for a SID.
+    """
+    rows=review_saved_exceptions(source,saved)
+    if any(row["kind"]=="rule_ip" and row["state"]!="unchanged" for row in rows):
+        raise ValueError("Exception rule requires review")
+    rendered,stale=render_reviewed(source,approvals)
+    scoped={}
+    for row in rows:
+        if row["kind"]=="rule_ip":
+            scoped.setdefault(row["sid"],set()).add(row["ip"])
+    result=[]
+    for line in rendered.splitlines():
+        ids=SID.findall(line)
+        if not line.startswith("drop ") or len(ids)!=1 or int(ids[0]) not in scoped:
+            result.append(line)
+            continue
+        header,sep,options=line.partition("(")
+        fields=header.split()
+        if not sep or len(fields)!=7 or fields[2]!="any" or fields[5]!="any" or fields[4]!="->":
+            raise ValueError("Scoped exception requires a supported directional any/any header")
+        excluded="["+",".join("!"+ip for ip in sorted(scoped[int(ids[0])]))+"]"
+        fields[2]=excluded
+        fields[5]=excluded
+        result.append(" ".join(fields)+" ("+options)
+    if any(row["kind"]=="bypass_ip" for row in rows):
+        raise ValueError("Full host bypass requires separate engine validation")
+    return "\n".join(result)+"\n",stale
