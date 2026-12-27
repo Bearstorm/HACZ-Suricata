@@ -249,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
             policy=runpy.run_path("/opt/hacz-ips/ips-rule-policy.py")
             rows=policy["load_reviewed_exceptions"](ROOT/"status/ips-exceptions.json",source_text)
             result+=panel["render_exception_drafts"](rows)
+            if status.get("controls_enabled") is True:
+                result+=panel["render_exception_forms"](rows,token)
         except (OSError,ValueError,TypeError):
             result+="<p>Výnimky nedostupné / Exception drafts unavailable</p>"
         return result+audit_view(ROOT)
