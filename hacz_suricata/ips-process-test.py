@@ -77,6 +77,8 @@ class ProcessTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 first.start(["/nonexistent-hacz-test-binary"],validated=True)
             second=Controller(lock_path=lock)
+            self.assertTrue(second.recovery_required())
+            self.assertTrue(second.acknowledge_recovery())
             try:
                 second.start([sys.executable,"-c","import time; time.sleep(60)"],validated=True)
             finally:
@@ -186,5 +188,45 @@ class ProcessTests(unittest.TestCase):
             self.controller.acknowledge_recovery()
         self.controller.stop()
         self.assertFalse(self.controller.recovery_required())
+
+    def test_persistent_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock=Path(tmp)/"owner.lock"
+            first=Controller(spawn=Mock(return_value=Mock(poll=Mock(return_value=7))),lock_path=lock)
+            first.start(["test"],validated=True)
+            second=Controller(lock_path=lock)
+            self.assertTrue(second.recovery_required())
+            with self.assertRaises(RuntimeError):
+                second.start(["test"],validated=True)
+            self.assertTrue(second.acknowledge_recovery())
+            self.assertFalse(second.recovery_required())
+            try:
+                second.start([sys.executable,"-c","import time; time.sleep(60)"],validated=True)
+            finally:
+                second.stop()
+            self.assertFalse(Controller(lock_path=lock).recovery_required())
+
+    def test_invalid_journal_blocks_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock=Path(tmp)/"owner.lock"
+            Path(str(lock)+".state").write_text("invalid")
+            spawn=Mock()
+            controller=Controller(spawn=spawn,lock_path=lock)
+            self.assertTrue(controller.recovery_required())
+            with self.assertRaises(RuntimeError):
+                controller.start(["test"],validated=True)
+            spawn.assert_not_called()
+
+    def test_acknowledgement_cannot_clear_live_owner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock=Path(tmp)/"owner.lock"
+            first=Controller(lock_path=lock)
+            second=Controller(lock_path=lock)
+            try:
+                first.start([sys.executable,"-c","import time; time.sleep(60)"],validated=True)
+                with self.assertRaises(BlockingIOError):
+                    second.acknowledge_recovery()
+            finally:
+                first.stop()
 
 if __name__=="__main__": unittest.main()
