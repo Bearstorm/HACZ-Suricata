@@ -50,4 +50,29 @@ class ControlTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): self.control().execute(action)
         self.deactivate.assert_not_called()
         self.controller.stop.assert_not_called()
+    def test_approval_requires_enabled_healthy_owned_engine(self):
+        approve=Mock(return_value=[])
+        approvals={123:"a"*64}
+        disabled=Control(self.controller,approve=approve)
+        with self.assertRaises(PermissionError):
+            disabled.apply_approvals(approvals)
+        enabled=Control(self.controller,enabled=True,approve=approve)
+        with self.assertRaises(RuntimeError):
+            enabled.apply_approvals(approvals)
+        self.controller.status.return_value={"state":"running","exit_code":None}
+        self.controller.recovery_required.return_value=True
+        with self.assertRaises(RuntimeError):
+            enabled.apply_approvals(approvals)
+        approve.assert_not_called()
+        self.controller.recovery_required.return_value=False
+        self.assertEqual(enabled.apply_approvals(approvals),[])
+        approve.assert_called_once_with(approvals)
+
+    def test_shutdown_only_stops_owned_process(self):
+        c=self.control(False)
+        c.shutdown()
+        self.controller.stop.assert_called_once_with()
+        self.launch.assert_not_called()
+        self.deactivate.assert_not_called()
+
 if __name__=="__main__": unittest.main()
