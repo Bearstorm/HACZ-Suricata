@@ -76,6 +76,13 @@ class Runtime:
             raise
         return self.process.status()
 
+    def apply_approvals(self, approvals):
+        """Apply reviewed fingerprints only to the owned running engine."""
+        if self.process.status()["state"]!="running":
+            raise RuntimeError("No owned engine")
+        apply=runpy.run_path(str(HERE/"ips-emergency.py"))["apply_reviewed"]
+        return apply(self.snapshot,approvals,self.config,self.rules,self.socket)
+
     def deactivate(self):
         if self.process.status()["state"]!="running":
             raise RuntimeError("No owned engine")
