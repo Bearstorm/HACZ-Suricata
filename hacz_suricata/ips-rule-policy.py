@@ -206,3 +206,29 @@ def load_reviewed_exceptions(path, source):
         if len(raw)>262144:
             raise ValueError("Invalid exception file size")
     return review_saved_exceptions(source,json.loads(raw))
+
+def remove_saved_exception(path, source, kind, ip, sid):
+    """Remove a draft without reapproving any other saved fingerprint."""
+    import ipaddress
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+    path=Path(path)
+    rows=load_reviewed_exceptions(path,source)
+    key=(kind,str(ipaddress.ip_address(ip)),sid)
+    retained=[{k:v for k,v in row.items() if k!="state"} for row in rows
+              if (row["kind"],row["ip"],row["sid"])!=key]
+    if len(retained)==len(rows):
+        raise ValueError("Exception not found")
+    fd,tmp=tempfile.mkstemp(prefix=".exceptions-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as out:
+            json.dump(retained,out,ensure_ascii=True,separators=(",",":"))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return review_saved_exceptions(source,retained)
