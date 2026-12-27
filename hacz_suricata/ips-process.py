@@ -89,16 +89,20 @@ class ProcessController:
                 raise
             return self.status()
 
-    def start_candidate(self, config, rules, directory, *, runner=subprocess.run, prefix=()):
+    def start_candidate(self, config, rules, directory, *, runner=subprocess.run, prefix=(), build_candidate=None):
         """Experimental launch path: validate under ownership, then launch fixed arguments."""
         if self._owner is None:
             raise RuntimeError("Ownership required")
-        config=Path(config).resolve(strict=True)
-        rules=Path(rules).resolve(strict=True)
-        directory=Path(directory).resolve(strict=True)
-        if not directory.is_dir() or config.parent!=directory or rules.parent!=directory:
+        config=Path(config).resolve()
+        rules=Path(rules).resolve()
+        directory=Path(directory).resolve()
+        if config.parent!=directory or rules.parent!=directory:
             raise ValueError("Isolated candidate directory required")
         def prepare():
+            if build_candidate is not None:
+                build_candidate()
+            if not directory.is_dir() or config.resolve(strict=True)!=config or rules.resolve(strict=True)!=rules:
+                raise ValueError("Invalid candidate paths")
             import yaml
             before=(validation["digest"](config),validation["digest"](rules))
             settings=yaml.safe_load(config.read_text())
