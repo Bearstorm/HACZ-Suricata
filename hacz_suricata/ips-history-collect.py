@@ -1,0 +1,57 @@
+"""Bounded incremental history ingestion for an isolated IPS EVE stream."""
+import os
+import json
+import runpy
+import shutil
+from pathlib import Path
+HERE=Path(__file__).parent
+store=runpy.run_path(str(HERE/"ips-history-store.py"))
+def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
+    eve,database,cursor=map(Path,(eve,database,cursor))
+    if shutil.disk_usage(database.parent).free<min_free:
+        return {"state":"storage_guard","events":0}
+    try:
+        prior=json.loads(cursor.read_text())
+    except (OSError,ValueError):
+        prior={}
+    with eve.open("rb") as stream:
+        info=os.fstat(stream.fileno())
+        identity=[info.st_dev,info.st_ino]
+        offset=prior.get("offset",0) if prior.get("identity")==identity else 0
+        if type(offset) is not int or not 0<=offset<=info.st_size:
+            offset=0
+        stream.seek(offset)
+        events=[]
+        remaining=batch_bytes
+        while remaining>0 and len(events)<200:
+            pos=stream.tell()
+            line=stream.readline(min(remaining,65537))
+            if not line:
+                break
+            if not line.endswith(b"\n"):
+                if len(line)==65537:
+                    raise ValueError("Oversized EVE record")
+                stream.seek(pos)
+                break
+            remaining-=len(line)
+            try:
+                event=json.loads(line)
+            except (ValueError,UnicodeError):
+                continue
+            if not isinstance(event,dict) or event.get("event_type")!="alert" or not isinstance(event.get("alert"),dict):
+                continue
+            alert=event["alert"]
+            events.append({"timestamp":event.get("timestamp",""),"source_ip":event.get("src_ip",""),"destination_ip":event.get("dest_ip",""),"signature":alert.get("signature",""),"signature_id":alert.get("signature_id",""),"severity":alert.get("severity",""),"verdict":{"blocked":"blocked","allowed":"detected"}.get(str(alert.get("action")),"unknown")})
+        offset=stream.tell()
+    store["ingest"](database,events)
+    import tempfile
+    fd,name=tempfile.mkstemp(prefix=".cursor-",dir=cursor.parent)
+    try:
+        with os.fdopen(fd,"w") as out:
+            json.dump({"identity":identity,"offset":offset},out)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(name,cursor)
+    finally:
+        if os.path.exists(name): os.unlink(name)
+    return {"state":"ok","events":len(events)}
