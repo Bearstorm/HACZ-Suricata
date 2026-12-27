@@ -252,6 +252,13 @@ class ScopedControlTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             control.apply_approvals(approvals,exceptions=rows)
         rev=control.status()["policy_revision"]
+        for invalid in [rows+rows,[dict(rows[0],ip="192.0.2.0/24")],
+                        [dict(rows[0],reason="")],[dict(rows[0],unexpected=True)]]:
+            with self.assertRaises(ValueError):
+                control.apply_approvals(approvals,expected_revision=rev,exceptions=invalid)
+            self.assertEqual(control.status()["policy_revision"],rev)
+            self.assertEqual(control.status()["active_exceptions"],[])
+            scoped.assert_not_called()
         control.apply_approvals(approvals,expected_revision=rev,exceptions=rows)
         self.assertEqual(control.status()["active_exceptions"],rows)
         with self.assertRaises(RuntimeError):
