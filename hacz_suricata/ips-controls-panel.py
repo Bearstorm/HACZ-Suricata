@@ -88,3 +88,25 @@ def render_exception_drafts(rows):
                 states.get(row["state"],"Neznámy stav"))
         out.append("<tr>"+"".join("<td>"+e(value)+"</td>" for value in fields)+"</tr>")
     return "".join(out)+"</tbody></table>"
+
+def render_exception_forms(rows, csrf):
+    """Draft management only; applying a draft requires a separate workflow."""
+    e=lambda value:html.escape(str(value),quote=True)
+    out=['<section id="ips-exceptions"><h3>Správa pripravených výnimiek</h3>',
+         '<p>Uloženie ani odstránenie návrhu nemení aktívnu politiku IPS.</p>',
+         '<form method="post" action="./ips/exception-drafts">',
+         '<input type="hidden" name="csrf" value="'+e(csrf)+'">',
+         '<input type="hidden" name="action" value="add">',
+         '<label>Typ výnimky <select name="kind"><option value="rule_ip">IP + SID</option><option value="bypass_ip">Úplný bypass IP</option></select></label>',
+         '<label>IP adresa <input name="ip" required maxlength="45"></label>',
+         '<label>SID (pri bypasse ponechaj prázdne) <input name="sid" inputmode="numeric" maxlength="10"></label>',
+         '<label>Dôvod <input name="reason" required maxlength="256"></label>',
+         '<label><input type="checkbox" name="confirm" value="draft" required> Uložiť iba návrh, bez aktivácie</label>',
+         '<button>Pridať návrh výnimky</button></form>',
+         '<p>Pre výnimku celého pravidla použite existujúcu správu blokovacích pravidiel.</p>']
+    for row in rows:
+        out.append('<form method="post" action="./ips/exception-drafts">')
+        for name,value in (("csrf",csrf),("action","remove"),("kind",row["kind"]),("ip",row["ip"]),("sid",row["sid"] if row["sid"] is not None else ""),("reason","")):
+            out.append('<input type="hidden" name="'+name+'" value="'+e(value)+'">')
+        out.append('<label><input type="checkbox" required name="confirm" value="draft"> Odstrániť návrh '+e(row["ip"])+' / '+e(row["sid"] if row["sid"] is not None else "bypass")+'</label><button>Odstrániť návrh</button></form>')
+    return "".join(out)+"</section>"
