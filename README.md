@@ -1,9 +1,8 @@
 # HACZE SCUTELIS
 
-**Intelligent Network Defense**
-Your Network. Your Shield. · Tvoja sieť. Tvoj štít.
+![HACZE SCUTELIS — Intelligent Network Defense](hacze_scutelis/logo-en.png)
 
-HACZE · hacze.com | SCUTELIS · scutelis.com
+[Slovenské logo · Inteligentná ochrana siete](hacze_scutelis/logo-sk.png)
 
 SCUTELIS uses the Suricata security engine. This independent project has no official affiliation with its developers.
 SCUTELIS využíva bezpečnostný engine Suricata. Ide o nezávislý projekt bez oficiálneho partnerstva s jeho vývojármi.

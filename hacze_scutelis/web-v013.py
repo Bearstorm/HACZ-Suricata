@@ -15,6 +15,11 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path("/data")
 HERE = Path(__file__).parent
+BRAND_FILES = {
+    "/logo-en.svg": "image/svg+xml", "/logo-sk.svg": "image/svg+xml",
+    "/logo-en.png": "image/png", "/logo-sk.png": "image/png",
+    "/logo.png": "image/png", "/icon.png": "image/png", "/favicon.ico": "image/x-icon",
+}
 preflight = runpy.run_path(str(HERE / "live-preflight-v013.py"))
 Selection = runpy.run_path(str(HERE / "interface-selection-v013.py"))["Selection"]
 TOKEN = secrets.token_urlsafe(32)
@@ -261,10 +266,15 @@ def page(accept_language="",history_query="",controls_html=""):
         history_html = '<p>'+t("No recorded alerts","Žiadne zaznamenané incidenty")+'</p>'
     else:
         history_html = '<div style="overflow-x:auto"><table><thead><tr>'+''.join('<th>'+e(v)+'</th>' for v in headings)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+e(v)+'</td>' for v in row)+'</tr>' for row in history)+'</tbody></table></div>'
+    logo_lang = "sk" if sk else "en"
+    logo_alt = t("HACZE SCUTELIS — Intelligent Network Defense — Your Network. Your Shield.",
+                 "HACZE SCUTELIS — Inteligentná ochrana siete — Tvoja sieť. Tvoj štít.")
     table = "".join("<tr><th>"+e(k)+"</th><td>"+e(v)+"</td></tr>" for k,v in rows)
     return ('<!doctype html><html data-theme="'+theme+'" lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>HACZE SCUTELIS</title><style>:root{color-scheme:light;--bg:#f4f6f8;--panel:#fff;--fg:#243447;--line:#cbd5e1;--input:#fff}html[data-theme=dark]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}@media(prefers-color-scheme:dark){html[data-theme=auto]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}}body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:var(--fg);background:var(--bg)}section{background:var(--panel);padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}td{overflow-wrap:anywhere}.brand{background:#101d30;color:#fff;padding:14px 18px;border-radius:8px}.brand h1{margin:0;color:#fff;letter-spacing:.04em}.brand span,.brand small{color:#a6c4df}.brand small{display:block;font-size:.92rem;margin-top:4px}</style>'
-            '<header class="brand"><h1><span>HACZE</span> SCUTELIS</h1>Intelligent Network Defense<small>'+t("Your Network. Your Shield.","Tvoja sieť. Tvoj štít.")+'</small></header><nav><a style="color:inherit" href="#status">'+t("Status","Stav")+'</a> · <a style="color:inherit" href="#history">'+t("Alerts","Incidenty")+'</a> · <a style="color:inherit" href="#ips">IPS</a> · <a style="color:inherit" href="#ips-history">'+t("IPS history","História IPS")+'</a></nav><section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
+            '<title>HACZE SCUTELIS</title><link rel="icon" href="./favicon.ico" type="image/x-icon"><style>:root{color-scheme:light;--bg:#f4f6f8;--panel:#fff;--fg:#243447;--line:#cbd5e1;--input:#fff}html[data-theme=dark]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}@media(prefers-color-scheme:dark){html[data-theme=auto]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}}body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:var(--fg);background:var(--bg)}section{background:var(--panel);padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}td{overflow-wrap:anywhere}.brand h1{margin:0 auto 16px;max-width:560px}.brand img{display:block;width:100%;height:auto}</style>'
+            f'<header class="brand"><h1><picture><source type="image/svg+xml" srcset="./logo-{logo_lang}.svg">'
+            f'<img src="./logo-{logo_lang}.png" width="1600" height="960" alt="{e(logo_alt)}"></picture></h1></header>'
+            '<nav><a style="color:inherit" href="#status">'+t("Status","Stav")+'</a> · <a style="color:inherit" href="#history">'+t("Alerts","Incidenty")+'</a> · <a style="color:inherit" href="#ips">IPS</a> · <a style="color:inherit" href="#ips-history">'+t("IPS history","História IPS")+'</a></nav><section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
             '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
             '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
@@ -498,13 +508,16 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(10)
     def allowed(self):
         return self.client_address[0] == "172.30.32.2"
-    def send(self, code, body):
+    def send(self, code, body, *, dashboard=False):
         raw = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type","text/html; charset=utf-8")
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
+        policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'"
+        if dashboard:
+            policy+="; img-src 'self'"
+        self.send_header("Content-Security-Policy",policy)
         self.send_header("Content-Length",str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -522,6 +535,17 @@ class Handler(BaseHTTPRequestHandler):
         if len(self.path)>2048:
             return self.send(400,"Invalid request")
         try:
+            if self.path in BRAND_FILES:
+                raw=(HERE/self.path[1:]).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type",BRAND_FILES[self.path])
+                self.send_header("Content-Length",str(len(raw)))
+                self.send_header("X-Content-Type-Options","nosniff")
+                self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'")
+                self.send_header("Cache-Control","private, no-cache")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
             target=urlsplit(self.path)
             if target.path!="/" or target.netloc or target.scheme:
                 return self.send(404,"Not found")
@@ -529,9 +553,9 @@ class Handler(BaseHTTPRequestHandler):
             if "rule_search" in query:
                 if set(query)!={"rule_search"} or len(query["rule_search"])!=1 or len(query["rule_search"][0])>128:
                     return self.send(400,"Invalid search")
-                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(query["rule_search"][0])))
+                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(query["rule_search"][0])),dashboard=True)
             else:
-                self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls()))
+                self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls()),dashboard=True)
         except (OSError, ValueError, TypeError, KeyError):
             self.send(503,"Configuration unavailable / Konfigurácia nedostupná")
     def do_POST(self):

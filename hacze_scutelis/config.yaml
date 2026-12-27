@@ -15,7 +15,7 @@ privileged:
 ingress: true
 homeassistant_api: true
 ingress_port: 0
-panel_icon: mdi:shield-search
+panel_icon: mdi:shield
 panel_title: HACZE SCUTELIS
 options:
   ips_notifications: false

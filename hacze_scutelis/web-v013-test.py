@@ -1,5 +1,7 @@
 import http.client
 import json
+import struct
+import xml.etree.ElementTree as ET
 import runpy
 import tempfile
 import threading
@@ -22,9 +24,9 @@ with tempfile.TemporaryDirectory() as d:
     server = m["HTTPServer"](("127.0.0.1",0),TestHandler)
     thread = threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
-    def request(method="GET",fields=None,allowed=True):
+    def request(method="GET",fields=None,allowed=True,language="sk-SK"):
         conn = http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
-        headers = {"Accept-Language":"sk-SK"}
+        headers = {"Accept-Language":language}
         if allowed:
             headers["X-Test-Allow"]="yes"
         body = None
@@ -48,9 +50,36 @@ with tempfile.TemporaryDirectory() as d:
         conn.endheaders()
         assert conn.getresponse().status==400
         conn.close()
+        def asset(name, allowed=True):
+            conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
+            conn.request("GET","/"+name,headers={"X-Test-Allow":"yes"} if allowed else {})
+            response=conn.getresponse()
+            raw=response.read()
+            conn.close()
+            if not allowed:
+                assert response.status==403
+                return
+            assert response.status==200 and len(raw)==int(response.getheader("Content-Length"))
+            assert response.getheader("Content-Type")==m["BRAND_FILES"]["/"+name]
+            assert raw==Path(__file__).with_name(name).read_bytes()
+            return raw
+        asset("logo-sk.svg",False)
+        assert asset("favicon.ico").startswith(b"\x00\x00\x01\x00")
+        assert struct.unpack(">II",asset("icon.png")[16:24])==(512,512)
+        assert asset("logo.png")==asset("logo-en.png")
+        for lang,subtitle,motto in (("sk","Inteligentná ochrana siete","Tvoja sieť. Tvoj štít."),
+                                    ("en","Intelligent Network Defense","Your Network. Your Shield.")):
+            assert struct.unpack(">II",asset("logo-"+lang+".png")[16:24])==(1600,960)
+            logo=ET.fromstring(asset("logo-"+lang+".svg"))
+            assert logo.get("viewBox")=="0 0 1600 960"
+            assert len(logo.findall(".//{*}circle"))==7
+            assert {part.get("aria-label") for part in logo.iter() if part.get("aria-label")}=={
+                "HACZE","hacze.com","SCUTELIS",subtitle,"scutelis.com",motto}
+        assert "./logo-en.svg" in request(language="de-DE")[1]
         code,body=request()
         assert code==200 and "Nastavenia" in body
-        assert "<title>HACZE SCUTELIS</title>" in body and "Intelligent Network Defense" in body
+        assert "<title>HACZE SCUTELIS</title>" in body and "Inteligentná ochrana siete" in body
+        assert "./logo-sk.svg" in body and "./logo-sk.png" in body and "./favicon.ico" in body
         assert "Tvoja sieť. Tvoj štít." in body
         assert 'data-theme="auto"' in body and "prefers-color-scheme:dark" in body
         assert "fixture-private-key" not in body
@@ -62,6 +91,9 @@ with tempfile.TemporaryDirectory() as d:
         assert request("POST",fields)[0]==303
         english=request()[1]
         assert "Settings" in english and "Your Network. Your Shield." in english
+        assert "./logo-en.svg" in english and "./logo-en.png" in english
+        assert request("POST",dict(fields,language="sk"))[0]==303
+        assert "./logo-sk.svg" in request(language="en-US")[1]
         for theme in ("dark","light","auto"):
             assert request("POST",dict(fields,theme=theme))[0]==303
             assert f'data-theme="{theme}"' in request()[1]

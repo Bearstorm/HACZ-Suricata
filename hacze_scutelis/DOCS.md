@@ -1,6 +1,8 @@
 # HACZE SCUTELIS 0.15.0
 
-**Intelligent Network Defense** · Your Network. Your Shield. · Tvoja sieť. Tvoj štít.
+<img src="icon.png" alt="SCUTELIS" width="80" height="80">
+
+Intelligent Network Defense · Inteligentná ochrana siete
 
 HACZE · hacze.com | SCUTELIS · scutelis.com
 
@@ -55,6 +57,8 @@ Iba režim IPS s overeným Supervisorom. Voliteľné upozornenia vyžadujú opr�
 
 ## IPS · English
 
+![HACZE SCUTELIS — Intelligent Network Defense](logo-en.png)
+
 1. Keep a separate management path and a tested way to restore physical connectivity. A mirror port is suitable for IDS only. Use two dedicated physical Ethernet ports with carrier, equal MTU, no IP addresses, routes or master. GRO, GSO, TSO, TX checksumming and LRO must be off and verifiable. The add-on does not change them.
 2. Select `mode: ips`, keep `live_capture: false`, set distinct `inline_a` and `inline_b`, then confirm dedication with `confirm_inline: true`. Restart only in the isolated lab. Use an administrator account via Ingress. The existing identity check requires stable Supervisor 2026.12.2 or newer. If verification fails, controls stay locked.
 3. Check storage, rule download and the offline self-test. Confirm IPS start manually. Verify benign forwarding and a harmless test event. Review individual SIDs from the running snapshot, preview the complete policy, then confirm. Saved approvals and exception drafts never activate at startup.
@@ -68,6 +72,8 @@ Compare the feed with the running snapshot and check the last update attempt. A 
 If validation fails the candidate is rejected. A confirmed rollback restores the previous policy. For unknown state, check the audit, process and local storage. Use emergency rule deactivation to request detection only and verify forwarding independently. **Stopping Suricata can break the inline path.** Restore independent connectivity before any stop, restart or downgrade. Acknowledge recovery only after the previous instance has exited. If needed, restore only the matching SCUTELIS backup to this application. Recheck all approvals after restart.
 
 ## IPS · Slovensky
+
+![HACZE SCUTELIS — Inteligentná ochrana siete](logo-sk.png)
 
 1. Pripravte oddelený prístup na správu a overený postup fyzickej obnovy spojenia. Zrkadlený port je vhodný iba pre IDS. Vyhraďte dva fyzické ethernetové porty s aktívnou linkou, rovnakým MTU, bez IP adries, trás a nadradeného rozhrania. GRO, GSO, TSO, TX checksumming a LRO musia byť overiteľne vypnuté. Doplnok ich nemení.
 2. Zvoľte `mode: ips`, ponechajte `live_capture: false`, zadajte odlišné `inline_a` a `inline_b` a vyhradenie potvrďte cez `confirm_inline: true`. Reštartujte iba v izolovanom laboratóriu. Použite účet správcu cez Ingress. Kontrola identity vyžaduje stabilný Supervisor 2026.12.2 alebo novší. Pri zlyhaní overenia zostane ovládanie zamknuté.
