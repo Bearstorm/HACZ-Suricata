@@ -95,7 +95,7 @@ class Runtime:
             raise
         return self.process.status()
 
-    def apply_approvals(self, approvals):
+    def apply_approvals(self, approvals, *, exceptions=None):
         """Apply reviewed fingerprints only to the owned running engine."""
         if self.process.status()["state"]!="running":
             raise RuntimeError("No owned engine")
@@ -103,7 +103,7 @@ class Runtime:
         policy=runpy.run_path(str(HERE/"ips-rule-policy.py"))
         # Save only the exact policy that was successfully loaded. Saved reviews
         # are informational until an administrator explicitly reapplies them.
-        stale=apply(self.snapshot,approvals,self.config,self.rules,self.socket)
+        stale=apply(self.snapshot,approvals,self.config,self.rules,self.socket,exceptions=exceptions)
         try:
             policy["save_approval_draft"](self.directory.parent/"status/ips-approvals.json",
                 self.snapshot.read_text(),{sid:fp for sid,fp in approvals.items() if sid not in stale})
@@ -140,7 +140,7 @@ def addon_control(root=Path("/data"), *, enabled=False, reader=None):
                     Path("/etc/suricata/suricata.yaml"),
                     storage_ok=lambda:storage(root)["storage_ok"],
                     selftest_ok=lambda:(root/"last_selftest").is_file())
-    return Control(process,enabled=enabled,launch=runtime.start,deactivate=runtime.deactivate,approve=runtime.apply_approvals,storage_ok=runtime.storage_ok,readiness=runtime.activation_readiness)
+    return Control(process,enabled=enabled,launch=runtime.start,deactivate=runtime.deactivate,approve=runtime.apply_approvals,approve_exceptions=runtime.apply_approvals,storage_ok=runtime.storage_ok,readiness=runtime.activation_readiness)
 
 if __name__=="__main__":
     try:
