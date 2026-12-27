@@ -105,6 +105,19 @@ with (directory/"process.log").open("w") as log:
             time.sleep(.2)
         assert process.status()["state"]=="running"
         print("EVE pressure pause, blocked and benign traffic, and resume verified",flush=True)
+        # Repeated mixed traffic with the same running engine, no policy changes.
+        # This is a bounded smoke stress test, not a throughput benchmark.
+        for cycle in range(5):
+            blocked=subprocess.run(["ip","netns","exec","haczleft","ping","-c","2","-W","1","198.18.0.2"],timeout=10)
+            assert blocked.returncode==1,("blocking regression",cycle)
+            with subprocess.Popen(server) as receiver:
+                time.sleep(.5)
+                run("ip","netns","exec","haczleft",sys.executable,"-c",'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(5); s.sendto(b"HACZ benign",("198.18.0.2",19001)); assert s.recvfrom(1024)[0]==b"HACZ benign"')
+                assert receiver.wait(timeout=10)==0
+            assert process.status()["state"]=="running"
+            result=history["tick"](directory,state,min_free=0,pressure_limit=1024**3)
+            assert result["state"]=="ok",result
+        print("Repeated mixed inline traffic and concurrent history collection verified",flush=True)
         (directory/"source.rules").write_bytes((directory/"test.rules").read_bytes())
         run(*prefix,sys.executable,"hacz_suricata/ips-emergency.py",str(directory/"source.rules"),config,str(directory/"test.rules"),str(directory/"command.sock"))
         assert process.status()["state"]=="running"
