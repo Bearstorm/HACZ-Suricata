@@ -28,6 +28,7 @@ def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
         events=[]
         skipping=prior.get("skipping") is True and prior.get("identity")==identity and offset==prior.get("offset")
         skipped=0
+        invalid=0
         remaining=batch_bytes
         while remaining>=65537 and len(events)<200:
             pos=stream.tell()
@@ -46,6 +47,7 @@ def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
             try:
                 event=json.loads(line)
             except (ValueError,UnicodeError):
+                invalid+=1
                 continue
             if not isinstance(event,dict) or event.get("event_type")!="alert" or not isinstance(event.get("alert"),dict):
                 continue
@@ -63,4 +65,4 @@ def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
         os.replace(name,cursor)
     finally:
         if os.path.exists(name): os.unlink(name)
-    return {"state":"ok","events":len(events),"oversized":skipped,"skipping":skipping,"offset":offset}
+    return {"state":"ok","events":len(events),"oversized":skipped,"invalid":invalid,"skipping":skipping,"offset":offset}
