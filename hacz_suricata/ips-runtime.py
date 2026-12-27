@@ -19,6 +19,69 @@ def readiness(options, reader=None):
     except (OSError,ValueError,TypeError,KeyError,RuntimeError,AttributeError,subprocess.SubprocessError):
         return {"ready":False,"reason":"inventory_failed","activation_available":False}
 
+class Runtime:
+    """Compose the existing validated launch, policy and process components.
+    Construction never starts capture; authorization and shared ownership are
+    required at the application boundary.
+    """
+    def __init__(self, process, options, reader, directory, source, base, *, storage_ok, selftest_ok, runner=subprocess.run, wait=None):
+        self.process=process
+        self.options=options
+        self.reader=reader
+        self.directory=Path(directory)
+        self.source=Path(source)
+        self.base=Path(base)
+        self.storage_ok=storage_ok
+        self.selftest_ok=selftest_ok
+        self.runner=runner
+        self.wait=wait or runpy.run_path(str(HERE/"ips-engine-ready.py"))["wait_ready"]
+        self.config=self.directory/"config.yaml"
+        self.rules=self.directory/"active.rules"
+        self.snapshot=self.directory/"source.rules"
+        self.socket=self.directory/"command.sock"
+
+    def start(self):
+        if self.process.status()["state"]=="running" or self.process.recovery_required():
+            raise RuntimeError("Engine already active or recovery required")
+        opts=self.options()
+        ready,reason=check(opts,self.reader())
+        if not ready:
+            raise RuntimeError(reason)
+        if not self.storage_ok() or not self.selftest_ok():
+            raise RuntimeError("Storage or selftest prerequisite failed")
+        import yaml
+        build=runpy.run_path(str(HERE/"ips-full-config.py"))["build"]
+        policy=runpy.run_path(str(HERE/"ips-rule-policy.py"))["render_reviewed"]
+        self.directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+        source=self.source.read_text()
+        if not source.strip():
+            raise ValueError("Empty rules")
+        # Initial policy is alert-only; exact reviewed approvals are a later step.
+        rules,_=policy(source,{})
+        self.snapshot.write_text(source)
+        self.config.write_text(build(yaml.safe_load(self.base.read_text()),opts["inline_a"],opts["inline_b"],self.directory.resolve(),self.rules.name))
+        self.rules.write_text(rules)
+        if self.socket.exists():
+            if not self.socket.is_socket():
+                raise RuntimeError("Unsafe command socket")
+            self.socket.unlink()
+        ready,reason=check(self.options(),self.reader())
+        if not ready or self.options()!=opts:
+            raise RuntimeError("Configuration changed before launch")
+        self.process.start_candidate(self.config,self.rules,self.directory,runner=self.runner)
+        try:
+            self.wait(self.process.status,self.socket)
+        except Exception:
+            self.process.stop()
+            raise
+        return self.process.status()
+
+    def deactivate(self):
+        if self.process.status()["state"]!="running":
+            raise RuntimeError("No owned engine")
+        emergency=runpy.run_path(str(HERE/"ips-emergency.py"))["deactivate"]
+        return emergency(self.snapshot,self.config,self.rules,self.socket)
+
 if __name__=="__main__":
     try:
         options=json.loads(Path("/data/options.json").read_text())
