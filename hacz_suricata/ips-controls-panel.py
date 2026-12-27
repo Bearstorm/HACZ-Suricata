@@ -110,3 +110,14 @@ def render_exception_forms(rows, csrf):
             out.append('<input type="hidden" name="'+name+'" value="'+e(value)+'">')
         out.append('<label><input type="checkbox" required name="confirm" value="draft"> Odstrániť návrh '+e(row["ip"])+' / '+e(row["sid"] if row["sid"] is not None else "bypass")+'</label><button>Odstrániť návrh</button></form>')
     return "".join(out)+"</section>"
+
+def render_saved_approvals(rows):
+    """Distinguish persisted reviews from currently enforced blocking rules."""
+    e=lambda value:html.escape(str(value),quote=True)
+    out=["<h3>Uložené schválenia pravidiel</h3>",
+         "<p>Uložené schválenie neznamená aktívne blokovanie.</p>",
+         "<p>Nezmenené: "+str(sum(r["state"]=="unchanged" for r in rows))+
+         " / Vyžaduje kontrolu: "+str(sum(r["state"]!="unchanged" for r in rows))+"</p>"]
+    for row in rows:
+        out.append("<p>SID "+e(row["sid"])+" — "+("Nezmenené" if row["state"]=="unchanged" else "Vyžaduje kontrolu")+"</p>")
+    return "".join(out)
