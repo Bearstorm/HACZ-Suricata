@@ -106,5 +106,13 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("nie sú aplikované",markup)
         self.assertIn("Žiadne uložené výnimky",render([]))
 
+    def test_exception_forms(self):
+        forms=runpy.run_path(str(Path(__file__).with_name("ips-controls-panel.py")))["render_exception_forms"]
+        markup=forms([{"kind":"rule_ip","ip":"192.0.2.1","sid":1}],"token")
+        for value in ('value="rule_ip"','value="bypass_ip"','value="remove"','value="draft"','name="csrf"','action="./ips/exception-drafts"'):
+            self.assertIn(value,markup)
+        self.assertIn("bez aktivácie",markup)
+        self.assertNotIn('action="./ips/approvals"',markup)
+
 if __name__=="__main__":
     unittest.main()
