@@ -25,5 +25,17 @@ class PolicyTests(unittest.TestCase):
         result,stale=module["render_reviewed"](A,approved)
         self.assertTrue(result.startswith("drop "))
         self.assertEqual(stale,[])
+    def test_exception_validation(self):
+        validate=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))["validate_exceptions"]
+        a={"kind":"rule_ip","ip":"192.0.2.1","sid":1,"reason":"False positive"}
+        b={"kind":"bypass_ip","ip":"2001:0db8::1","sid":None,"reason":"Trusted host"}
+        self.assertEqual(validate([]),[])
+        self.assertEqual(validate([a,b])[1]["ip"],"2001:db8::1")
+        for entries in ([a,a],[dict(a,ip="192.0.2.0/24")],[dict(a,sid=True)],
+                        [dict(b,sid=1)],[dict(a,reason=" ")],[dict(a,ip="::")],
+                        [dict(a,ip="fe80::1%eth0")],[dict(a,reason="bad\nreason")]):
+            with self.subTest(entries=entries),self.assertRaises(ValueError):
+                validate(entries)
+
 if __name__=="__main__":
     unittest.main()
