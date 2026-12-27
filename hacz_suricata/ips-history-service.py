@@ -6,10 +6,38 @@ import shutil
 import time
 import sys
 import os
+import json
+import subprocess
 from pathlib import Path
 store=runpy.run_path(str(Path(__file__).with_name("ips-history-store.py")))
 collect=runpy.run_path(str(Path(__file__).with_name("ips-history-collect.py")))["collect"]
-def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30):
+def rotate_consumed(log_dir,cursor,*,limit=64*1024**2,reopen=None):
+    """Rotate a fully ingested EVE file; preserve the old inode until drained."""
+    log_dir=Path(log_dir)
+    eve=log_dir/"eve.json"
+    pending=log_dir/"eve.json.pending"
+    if pending.exists() or not eve.is_file() or eve.is_symlink():
+        return False
+    info=eve.stat()
+    if info.st_size<limit:
+        return False
+    prior=json.loads(Path(cursor).read_text())
+    if prior.get("identity")!=[info.st_dev,info.st_ino] or prior.get("offset")!=info.st_size or prior.get("skipping"):
+        return False
+    # Rename without truncation. Suricata may continue writing the old inode.
+    # A later tick drains it before collecting the new file.
+    eve.rename(pending)
+    try:
+        if reopen is None:
+            subprocess.run(["suricatasc","-c","reopen-log-files",str(log_dir/"command.sock")],check=True,capture_output=True,timeout=10)
+        else:
+            reopen()
+    except (OSError,subprocess.SubprocessError,RuntimeError):
+        # Keep both paths intact; subsequent ticks must not delete pending data.
+        return False
+    return True
+
+def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30,rotate_bytes=64*1024**2,reopen=None):
     root=Path(state_dir)
     try:
         root.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -20,7 +48,39 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                 return {"state":"collector_busy","events":0}
             database=root/"history.sqlite"
             try:
-                return collect(Path(log_dir)/"eve.json",database,root/"cursor.json",min_free=min_free,max_rows=max_rows,retention_days=retention_days)
+                log_dir=Path(log_dir)
+                eve=log_dir/"eve.json"
+                pending=log_dir/"eve.json.pending"
+                cursor=root/"cursor.json"
+                target=pending if pending.is_file() else eve
+                result=collect(target,database,cursor,min_free=min_free,max_rows=max_rows,retention_days=retention_days)
+                if result["state"]!="ok":
+                    return result
+                if target==pending:
+                    # Do not discard a renamed file while any process still has it open.
+                    # The addon runs in its own PID namespace.
+                    info=pending.stat()
+                    opened=False
+                    for proc in Path("/proc").glob("[0-9]*/fd"):
+                        try:
+                            for fd in proc.iterdir():
+                                try:
+                                    s=fd.stat()
+                                    if (s.st_dev,s.st_ino)==(info.st_dev,info.st_ino):
+                                        opened=True
+                                        break
+                                except FileNotFoundError:
+                                    continue
+                        except FileNotFoundError:
+                            continue
+                        except PermissionError:
+                            opened=True
+                        if opened: break
+                    if not opened and result.get("offset")==info.st_size and not result.get("skipping"):
+                        pending.unlink()
+                elif (log_dir/"command.sock").is_socket() or reopen is not None:
+                    rotate_consumed(log_dir,cursor,limit=rotate_bytes,reopen=reopen)
+                return result
             except FileNotFoundError:
                 if database.is_file() and shutil.disk_usage(root).free>=min_free:
                     store["ingest"](database,[],max_rows=max_rows,retention_days=retention_days)
