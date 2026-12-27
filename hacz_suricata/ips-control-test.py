@@ -94,6 +94,28 @@ class ControlTests(unittest.TestCase):
         with self.assertRaises(RuntimeError): c.execute("start")
         self.launch.assert_not_called()
 
+    def test_readiness_and_confirmed_policy_state(self):
+        ready=Mock(return_value={"ready":False,"reason":"missing_rules"})
+        approve=Mock(return_value=[124])
+        c=Control(self.controller,enabled=True,launch=self.launch,
+                  deactivate=self.deactivate,approve=approve,readiness=ready)
+        self.assertFalse(c.status()["activation_available"])
+        self.assertEqual(c.status()["readiness_reason"],"missing_rules")
+        ready.return_value={"ready":True,"reason":"ready"}
+        self.assertTrue(c.status()["activation_available"])
+        self.launch.side_effect=lambda:self.controller.status.configure_mock(return_value={"state":"running"})
+        c.execute("start")
+        self.assertEqual(c.status()["policy_state"],"detection")
+        c.apply_approvals({123:"a"*64,124:"b"*64})
+        self.assertEqual(c.status()["approved_rules"],{123:"a"*64})
+        self.assertEqual(c.status()["policy_state"],"blocking")
+        approve.side_effect=RuntimeError("reload uncertain")
+        with self.assertRaises(RuntimeError): c.apply_approvals({})
+        self.assertEqual(c.status()["policy_state"],"unknown")
+        self.assertIsNone(c.status()["approved_rules"])
+        c.execute("deactivate")
+        self.assertEqual(c.status()["policy_state"],"detection")
+
     def test_shutdown_only_stops_owned_process(self):
         c=self.control(False)
         c.shutdown()
