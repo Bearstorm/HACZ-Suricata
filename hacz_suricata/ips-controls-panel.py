@@ -35,7 +35,7 @@ def render(status, principal, csrf, *, enabled=False, deactivate_available=False
                       '<button type="submit">'+html.escape(label)+'</button></form>')
     return "".join(result)
 
-def render_catalog(rows, approved, csrf, query=""):
+def render_catalog(rows, approved, csrf, query="", *, revision=""):
     """Add or remove one reviewed rule without dropping unrelated approvals."""
     e=lambda value:html.escape(str(value),quote=True)
     out=['<h3>Pravidlá / Rules</h3><form method="get" action="./#ips"><label>Vyhľadať pravidlo alebo SID<input name="rule_search" maxlength="128" value="'+e(query)+'"></label><button>Vyhľadať</button></form>']
@@ -50,7 +50,7 @@ def render_catalog(rows, approved, csrf, query=""):
             desired[sid]=row["fingerprint"]
         out.append('<details><summary>SID '+e(sid)+' — '+('Blokovanie' if current else 'Detekcia')+'</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+e(row["rule"])+'</pre>')
         if len(desired)<=128:
-            out.append('<form method="post" action="./ips/approvals"><input type="hidden" name="csrf" value="'+e(csrf)+'">')
+            out.append('<form method="post" action="./ips/approvals"><input type="hidden" name="csrf" value="'+e(csrf)+'"><input type="hidden" name="revision" value="'+e(revision)+'">')
             for key,fp in sorted(desired.items()):
                 out.append('<input type="hidden" name="rule" value="'+e(str(key)+":"+fp)+'">')
             label="Vypnúť blokovanie pravidla" if current else "Povoliť blokovanie pravidla"
