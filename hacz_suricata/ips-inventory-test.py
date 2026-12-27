@@ -34,4 +34,15 @@ class InventoryTests(unittest.TestCase):
         self.assertFalse(result["management"]["dedicated"])
         runner.return_value.stdout="generic-receive-offload: on"
         self.assertFalse(verify(opts,reader=reader,runner=runner)["a"]["offloads_verified"])
+    def test_missing_addresses_and_stacked_interfaces(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"eth0"/"device").mkdir(parents=True)
+            (root/"eth0"/"upper_vlan").mkdir()
+            def reader(*args):
+                if args[0]=="link": return [{"ifname":"eth0","link_type":"ether","flags":["LOWER_UP"],"mtu":1500}]
+                return []
+            result=inventory(reader,root)["eth0"]
+            self.assertFalse(result["no_addresses"])
+            self.assertFalse(result["no_master"])
 if __name__=="__main__": unittest.main()
