@@ -1,4 +1,5 @@
 import runpy
+import tempfile
 import subprocess
 from unittest.mock import Mock
 import sys
@@ -52,5 +53,33 @@ class ProcessTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.controller.start(argv,validated=True)
                 self.assertEqual(self.controller.status()["state"],"stopped")
+
+    def test_controller_ownership(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock=Path(tmp)/"owner.lock"
+            first=Controller(lock_path=lock)
+            second=Controller(lock_path=lock)
+            argv=[sys.executable,"-c","import time; time.sleep(60)"]
+            try:
+                first.start(argv,validated=True)
+                with self.assertRaises(BlockingIOError):
+                    second.start(argv,validated=True)
+                first.stop()
+                self.assertEqual(second.start(argv,validated=True)["state"],"running")
+            finally:
+                first.stop()
+                second.stop()
+
+    def test_lock_released_after_spawn_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock=Path(tmp)/"owner.lock"
+            first=Controller(lock_path=lock)
+            with self.assertRaises(OSError):
+                first.start(["/nonexistent-hacz-test-binary"],validated=True)
+            second=Controller(lock_path=lock)
+            try:
+                second.start([sys.executable,"-c","import time; time.sleep(60)"],validated=True)
+            finally:
+                second.stop()
 
 if __name__=="__main__": unittest.main()
