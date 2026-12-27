@@ -68,6 +68,32 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(enabled.apply_approvals(approvals),[])
         approve.assert_called_once_with(approvals)
 
+    def test_storage_pressure_blocks_start_and_approval_but_not_deactivation(self):
+        health=Mock(return_value=False)
+        approve=Mock()
+        c=Control(self.controller,enabled=True,launch=self.launch,
+                  deactivate=self.deactivate,approve=approve,storage_ok=health)
+        with self.assertRaises(RuntimeError): c.execute("start")
+        self.launch.assert_not_called()
+        self.controller.status.return_value={"state":"running","exit_code":None}
+        self.assertFalse(c.storage_check())
+        with self.assertRaises(RuntimeError): c.apply_approvals({})
+        approve.assert_not_called()
+        c.execute("deactivate")
+        self.deactivate.assert_called_once_with()
+        self.controller.stop.assert_not_called()
+        health.return_value=True
+        self.assertTrue(c.storage_check())
+        c.apply_approvals({})
+        approve.assert_called_once_with({})
+
+    def test_storage_probe_failure(self):
+        c=Control(self.controller,enabled=True,launch=self.launch,
+                  storage_ok=Mock(side_effect=OSError("disk")))
+        self.assertFalse(c.storage_check())
+        with self.assertRaises(RuntimeError): c.execute("start")
+        self.launch.assert_not_called()
+
     def test_shutdown_only_stops_owned_process(self):
         c=self.control(False)
         c.shutdown()
