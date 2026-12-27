@@ -73,7 +73,17 @@ class Control:
                 raise RuntimeError("Explicit current revision required for exceptions")
             if not isinstance(desired,list) or any(not isinstance(row,dict) or row.get("kind")!="rule_ip" or row.get("sid") not in approvals or row.get("fingerprint")!=approvals.get(row.get("sid")) for row in desired):
                 raise ValueError("Scoped exceptions require matching approved rules")
-            desired=[dict(row) for row in desired]
+            # Reject malformed or duplicate scoped records before changing revision.
+            if desired:
+                import runpy
+                from pathlib import Path
+                validate=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))["validate_exceptions"]
+                if any(set(row)!={"kind","ip","sid","reason","fingerprint"} for row in desired):
+                    raise ValueError("Invalid reviewed exception fields")
+                normalized=validate([{k:v for k,v in row.items() if k!="fingerprint"} for row in desired])
+                desired=[dict(row,fingerprint=original["fingerprint"]) for row,original in zip(normalized,desired)]
+            else:
+                desired=[]
             if (desired or exceptions is not None) and self._approve_exceptions is None:
                 raise PermissionError("Exception changes disabled")
             self._revision=secrets.token_hex(16)
