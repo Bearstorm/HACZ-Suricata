@@ -56,5 +56,11 @@ class AdapterTests(unittest.TestCase):
         self.control.apply_approvals.assert_not_called()
         self.assertEqual(handle_approvals(self.control,**args),204)
         self.control.apply_approvals.assert_called_once_with({123:"a"*64})
+        self.control.reset_mock()
+        self.assertEqual(handle_approvals(self.control,**args,require_revision=True),400)
+        self.control.apply_approvals.assert_not_called()
+        revision="b"*32
+        self.assertEqual(handle_approvals(self.control,**dict(args,body=args["body"]+b"&revision="+revision.encode()),require_revision=True),204)
+        self.control.apply_approvals.assert_called_once_with({123:"a"*64},expected_revision=revision)
 
 if __name__=="__main__": unittest.main()
