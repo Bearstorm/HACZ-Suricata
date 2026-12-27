@@ -2,6 +2,8 @@
 import subprocess
 import threading
 import runpy
+import os
+import tempfile
 from pathlib import Path
 Ownership=runpy.run_path(str(Path(__file__).with_name("ips-owner.py")))["Ownership"]
 validation=runpy.run_path(str(Path(__file__).with_name("ips-start-validation.py")))
@@ -14,6 +16,36 @@ class ProcessController:
         self._stop_requested=False
         self._owner=Ownership(lock_path) if lock_path is not None else None
         self._lock=threading.RLock()
+        self._journal=Path(str(lock_path)+".state") if lock_path is not None else None
+
+    def _read_journal(self):
+        if self._journal is None:
+            return "clean"
+        try:
+            return self._journal.read_text().strip()
+        except FileNotFoundError:
+            return "clean"
+        except (OSError, UnicodeError):
+            return "unknown"
+
+    def _write_journal(self, state):
+        if self._journal is None:
+            return
+        fd,name=tempfile.mkstemp(prefix=".ips-state-",dir=self._journal.parent)
+        try:
+            with os.fdopen(fd,"w") as stream:
+                stream.write(state+"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(name,self._journal)
+            dirfd=os.open(self._journal.parent,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                os.fsync(dirfd)
+            finally:
+                os.close(dirfd)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
 
     def status(self):
         with self._lock:
@@ -23,7 +55,9 @@ class ProcessController:
             if code is not None:
                 if not self._stop_requested:
                     self._unexpected_exit=code
-                if self._owner is not None:
+                if self._owner is not None and self._owner.fd is not None:
+                    if self._stop_requested:
+                        self._write_journal("clean")
                     self._owner.release()
             return {"state":"running" if code is None else "exited","exit_code":code}
 
@@ -42,8 +76,11 @@ class ProcessController:
                 self._owner.acquire()
                 kwargs["pass_fds"]=(self._owner.fd,)
             try:
+                if self._read_journal()!="clean":
+                    raise RuntimeError("Previous engine session requires recovery acknowledgement")
                 if prepare is not None:
                     prepare()
+                self._write_journal("active")
                 self._process=self._spawn(list(argv),**kwargs)
                 self._stop_requested=False
             except BaseException:
@@ -82,15 +119,22 @@ class ProcessController:
     def recovery_required(self):
         with self._lock:
             self.status()
-            return self._unexpected_exit is not None
+            return self._unexpected_exit is not None or (self.status()["state"]!="running" and self._read_journal()!="clean")
 
     def acknowledge_recovery(self):
         """Clear an observed failure only; never start an engine."""
         with self._lock:
             if self.status()["state"]=="running":
                 raise RuntimeError("Cannot acknowledge while engine is running")
-            if self._unexpected_exit is None:
-                return False
+            if self._owner is not None:
+                self._owner.acquire()
+            try:
+                if self._unexpected_exit is None and self._read_journal()=="clean":
+                    return False
+                self._write_journal("clean")
+            finally:
+                if self._owner is not None:
+                    self._owner.release()
             self._unexpected_exit=None
             self._stop_requested=True
             return True
