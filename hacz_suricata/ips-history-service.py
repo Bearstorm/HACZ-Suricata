@@ -29,6 +29,38 @@ def request_reopen(log_dir,reopen=None):
     if not isinstance(reply,dict) or reply.get("return")!="OK":
         raise RuntimeError("reopen rejected")
 
+def inode_open(info):
+    opened=False
+    for proc in Path("/proc").glob("[0-9]*/fd"):
+        try:
+            for fd in proc.iterdir():
+                try:
+                    s=fd.stat()
+                    if (s.st_dev,s.st_ino)==(info.st_dev,info.st_ino):
+                        opened=True
+                        break
+                except FileNotFoundError:
+                    continue
+        except FileNotFoundError:
+            continue
+        except PermissionError:
+            opened=True
+        if opened: break
+    return opened
+
+def fully_consumed(path,cursor):
+    if path.is_symlink() or not path.is_file():
+        return False
+    info=path.stat()
+    try:
+        prior=json.loads(cursor.read_text())
+    except (OSError,ValueError):
+        return False
+    return (isinstance(prior,dict)
+            and prior.get("identity")==[info.st_dev,info.st_ino]
+            and prior.get("offset")==info.st_size
+            and not prior.get("skipping"))
+
 def rotate_consumed(log_dir,cursor,*,limit=64*1024**2,reopen=None):
     """Rotate a fully ingested EVE file; preserve the old inode until drained."""
     log_dir=Path(log_dir)
@@ -69,6 +101,20 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                 cursor=root/"cursor.json"
                 target=pending if pending.is_file() else eve
                 result=collect(target,database,cursor,min_free=min_free,max_rows=max_rows,retention_days=retention_days)
+                if result["state"]=="storage_guard":
+                    # No SQLite writes under pressure. Reclaim only a closed
+                    # pending inode whose full ingestion was already committed.
+                    if target==pending and fully_consumed(pending,cursor) and not inode_open(pending.stat()):
+                        size=pending.stat().st_size
+                        pending.unlink()
+                        cursor.unlink(missing_ok=True)
+                        (root/"reopen.retry").unlink(missing_ok=True)
+                        result["reclaimed_bytes"]=size
+                    elif target==eve and fully_consumed(eve,cursor) and ((log_dir/"command.sock").is_socket() or reopen is not None):
+                        rotate_consumed(log_dir,cursor,limit=1,reopen=reopen)
+                        if pending.exists():
+                            (root/"reopen.retry").touch()
+                    return result
                 if result["state"]!="ok":
                     return result
                 if target==pending:
@@ -76,22 +122,7 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                     # Do not discard a renamed file while any process still has it open.
                     # The addon runs in its own PID namespace.
                     info=pending.stat()
-                    opened=False
-                    for proc in Path("/proc").glob("[0-9]*/fd"):
-                        try:
-                            for fd in proc.iterdir():
-                                try:
-                                    s=fd.stat()
-                                    if (s.st_dev,s.st_ino)==(info.st_dev,info.st_ino):
-                                        opened=True
-                                        break
-                                except FileNotFoundError:
-                                    continue
-                        except FileNotFoundError:
-                            continue
-                        except PermissionError:
-                            opened=True
-                        if opened: break
+                    opened=inode_open(info)
                     if not opened and (result.get("offset")!=info.st_size or result.get("skipping")):
                         # Only a closed inode can have a terminal incomplete record.
                         # Preserve the remaining bytes instead of silently discarding them.
@@ -157,6 +188,8 @@ def main():
             last=status["state"]
         if status.get("oversized",0) or status.get("invalid",0):
             print("IPS history: skipped oversized=%d invalid=%d" % (status.get("oversized",0),status.get("invalid",0)),flush=True)
+        if status.get("reclaimed_bytes"):
+            print("IPS history: reclaimed committed log bytes=%d" % status["reclaimed_bytes"],flush=True)
         if status.get("terminal_tail_bytes"):
             print("IPS history: quarantined terminal tail bytes=%d" % status["terminal_tail_bytes"],flush=True)
         if os.environ.get("HACZ_HEARTBEAT"):
