@@ -219,6 +219,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length",str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if not self.allowed():
+            self.send(403,"Forbidden")
+            self.close_connection=True
+            return False
+        return True
     def do_GET(self):
         if not self.allowed():
             return self.send(403,"Forbidden")
@@ -241,12 +249,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/":
             return self.send(404,"Not found")
         try:
-            if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+            if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
                 return self.send(415,"Unsupported content type")
-            n = int(self.headers.get("Content-Length","0"))
+            lengths=self.headers.get_all("Content-Length",[])
+            if len(lengths)!=1 or self.headers.get("Transfer-Encoding") is not None or not lengths[0].isascii() or not lengths[0].isdigit():
+                return self.send(400,"Invalid request")
+            n = int(lengths[0])
             if not 0 < n <= 2048:
                 return self.send(400,"Invalid request")
-            form = parse_qs(self.rfile.read(n).decode("utf-8"), max_num_fields=12)
+            body=self.rfile.read(n)
+            if len(body)!=n:
+                return self.send(400,"Invalid request")
+            form = parse_qs(body.decode("utf-8"), max_num_fields=12)
             if set(form) - {"token","language","interface","feed","extra","interval","theme"} or any(len(v)!=1 for k,v in form.items() if k!="extra"):
                 return self.send(400,"Invalid fields")
             if not secrets.compare_digest(form.get("token",[""])[0],TOKEN):
