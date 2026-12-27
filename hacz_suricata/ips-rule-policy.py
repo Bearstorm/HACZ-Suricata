@@ -284,6 +284,11 @@ def save_approval_draft(path, source, approvals):
             out.flush()
             os.fsync(out.fileno())
         os.replace(tmp,path)
+        directory=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
