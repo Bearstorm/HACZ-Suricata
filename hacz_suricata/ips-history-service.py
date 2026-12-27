@@ -2,11 +2,13 @@
 import runpy
 import fcntl
 import sqlite3
+import shutil
 import time
 import sys
 from pathlib import Path
+store=runpy.run_path(str(Path(__file__).with_name("ips-history-store.py")))
 collect=runpy.run_path(str(Path(__file__).with_name("ips-history-collect.py")))["collect"]
-def tick(log_dir,state_dir,*,min_free=5*1024**3):
+def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30):
     root=Path(state_dir)
     try:
         root.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -15,7 +17,13 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3):
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:
                 return {"state":"collector_busy","events":0}
-            return collect(Path(log_dir)/"eve.json",root/"history.sqlite",root/"cursor.json",min_free=min_free)
+            database=root/"history.sqlite"
+            try:
+                return collect(Path(log_dir)/"eve.json",database,root/"cursor.json",min_free=min_free,max_rows=max_rows,retention_days=retention_days)
+            except FileNotFoundError:
+                if database.is_file() and shutil.disk_usage(root).free>=min_free:
+                    store["ingest"](database,[],max_rows=max_rows,retention_days=retention_days)
+                return {"state":"waiting_for_eve","events":0}
     except FileNotFoundError:
         return {"state":"waiting_for_eve","events":0}
     except (OSError,ValueError,sqlite3.Error):
