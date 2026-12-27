@@ -97,7 +97,7 @@ def page(accept_language="",history_query="",controls_html=""):
         return slovak if sk else en
     def e(value):
         return html.escape(str(value if value is not None else "—"), quote=True)
-    ips_html = ips_panel(t,e) + ips_runtime_panel(t,e) + controls_html
+    ips_html = ips_panel(t,e) + (controls_html or ips_runtime_panel(t,e))
     history_form = '<form method="get" action="./#ips-history"><label>Verdict / Výsledok<select name="verdict"><option value="all">All / Všetky</option><option value="blocked">Blocked / Zablokované</option><option value="detected">Detected / Detekované</option><option value="unknown">Unknown / Neznáme</option></select></label><label>IP<input name="ip" maxlength="64"></label><label>From / Od (ISO 8601)<input name="since" maxlength="40"></label><label>Until / Do (ISO 8601)<input name="until" maxlength="40"></label><label>Severity / Závažnosť<input type="number" name="severity" min="1" max="4"></label><label>SID<input type="number" name="signature_id" min="1" max="4294967295"></label><button type="submit">Filter / Filtrovať</button></form>'
     ips_history_html=history_form+ips_history_view(history_query)
     net = preflight["check"](dict(opts, capture_interface=sel.read()))
@@ -150,7 +150,7 @@ def page(accept_language="",history_query="",controls_html=""):
             '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
             '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
-            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("Experimental IPS","Experimentálne IPS")+'</h2><p>'+t("Passive IDS remains active according to existing settings. Inline activation is not available in this build.","Pasívne IDS zostáva podľa existujúcich nastavení. Aktivácia inline IPS v tejto zostave nie je dostupná.")+'</p>'+ips_html+'</section><section id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></html>')
+            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("IPS control","Ovládanie IPS")+'</h2><p>'+t("Inline activation requires verified interfaces, administrator authorization and explicit confirmation.","Aktivácia inline IPS vyžaduje overené rozhrania, oprávnenie administrátora a výslovné potvrdenie.")+'</p>'+ips_html+'</section><section id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></html>')
 
 class Handler(BaseHTTPRequestHandler):
     # Authorization remains closed unless the reviewed Supervisor is verified.
@@ -166,14 +166,24 @@ class Handler(BaseHTTPRequestHandler):
         import hmac
         token = hmac.new(TOKEN.encode(), ("ips:"+identity["id"]).encode(), "sha256").hexdigest()
         return identity, token
-    def ips_controls(self):
+    def ips_controls(self, rule_query=""):
         identity, token = self.ips_context()
         if not identity:
             return ""
         status = self.ips_control.status()
-        return runpy.run_path("/opt/hacz-ips/ips-controls-panel.py")["render"](
-            status, identity, token, enabled=status.get("controls_enabled") is True,
+        panel=runpy.run_path("/opt/hacz-ips/ips-controls-panel.py")
+        result=panel["render"](status, identity, token, enabled=status.get("controls_enabled") is True,
             deactivate_available=status.get("deactivation_available") is True)
+        if status["process"]["state"]=="running" and isinstance(status.get("approved_rules"),dict):
+            try:
+                source=ROOT/"ips-runtime/source.rules"
+                if source.stat().st_size>128*1024**2:
+                    raise ValueError("Rule snapshot too large")
+                catalog=runpy.run_path("/opt/hacz-ips/ips-rule-policy.py")["catalog"]
+                result+=panel["render_catalog"](catalog(source.read_text(),rule_query),status["approved_rules"],token,rule_query)
+            except (OSError,ValueError,TypeError):
+                result+="<p>Rule catalog unavailable / Katalóg pravidiel nedostupný</p>"
+        return result
     def ips_post(self, approvals=False):
         identity, token = self.ips_context()
         if not identity:
@@ -236,7 +246,13 @@ class Handler(BaseHTTPRequestHandler):
             target=urlsplit(self.path)
             if target.path!="/" or target.netloc or target.scheme:
                 return self.send(404,"Not found")
-            self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls()))
+            query=parse_qs(target.query,keep_blank_values=True,max_num_fields=6)
+            if "rule_search" in query:
+                if set(query)!={"rule_search"} or len(query["rule_search"])!=1 or len(query["rule_search"][0])>128:
+                    return self.send(400,"Invalid search")
+                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(query["rule_search"][0])))
+            else:
+                self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls()))
         except (OSError, ValueError, TypeError, KeyError):
             self.send(503,"Configuration unavailable / Konfigurácia nedostupná")
     def do_POST(self):
