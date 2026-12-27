@@ -17,5 +17,21 @@ def build(base,a,b,directory,rule_file="test.rules"):
     result["default-log-dir"]=str(directory)
     result["default-rule-path"]=str(directory)
     result["rule-files"]=[rule_file]
+    # IPS history consumes EVE only. Disable independent file outputs
+    # (fast, stats, packet logs, etc.) that have no IPS rotation worker.
+    for output in result.get("outputs", []):
+        if not isinstance(output,dict):
+            raise ValueError("Invalid output configuration")
+        for name,settings in output.items():
+            if isinstance(settings,dict):
+                if name=="eve-log":
+                    settings["enabled"]=True
+                    settings["filetype"]="regular"
+                    settings["filename"]="eve.json"
+                    settings["threaded"]=False
+                    settings.pop("rotate-interval",None)
+                    settings["types"]=["alert"]
+                else:
+                    settings["enabled"]=False
     result["unix-command"]={"enabled":True,"filename":str(directory/"command.sock")}
     return yaml.safe_dump(result,version=(1,1),explicit_start=True)
