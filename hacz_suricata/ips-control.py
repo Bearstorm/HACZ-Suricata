@@ -13,6 +13,8 @@ class Control:
         with self._lock:
             return {"process":self._controller.status(),
                     "recovery_required":self._controller.recovery_required(),
+                    "controls_enabled":self._enabled,
+                    "deactivation_available":self._enabled and self._deactivate is not None,
                     "activation_available":self._enabled and self._launch is not None}
 
     def execute(self, action):
