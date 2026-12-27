@@ -34,3 +34,26 @@ def render(status, principal, csrf, *, enabled=False, deactivate_available=False
                       '<label><input type="checkbox" name="confirm" value="'+action+'" required> Potvrdzujem: '+html.escape(label)+'</label>'
                       '<button type="submit">'+html.escape(label)+'</button></form>')
     return "".join(result)
+
+def render_catalog(rows, approved, csrf, query=""):
+    """Add or remove one reviewed rule without dropping unrelated approvals."""
+    e=lambda value:html.escape(str(value),quote=True)
+    out=['<h3>Pravidlá / Rules</h3><form method="get" action="./#ips"><label>Vyhľadať pravidlo alebo SID<input name="rule_search" maxlength="128" value="'+e(query)+'"></label><button>Vyhľadať</button></form>']
+    out.append('<p>Najviac 50 výsledkov. Zmeny vyžadujú potvrdenie.</p>')
+    for row in rows:
+        sid=row["sid"]
+        current=approved.get(sid)==row["fingerprint"]
+        desired=dict(approved)
+        if current:
+            desired.pop(sid,None)
+        else:
+            desired[sid]=row["fingerprint"]
+        out.append('<details><summary>SID '+e(sid)+' — '+('Blokovanie' if current else 'Detekcia')+'</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+e(row["rule"])+'</pre>')
+        if len(desired)<=128:
+            out.append('<form method="post" action="./ips/approvals"><input type="hidden" name="csrf" value="'+e(csrf)+'">')
+            for key,fp in sorted(desired.items()):
+                out.append('<input type="hidden" name="rule" value="'+e(str(key)+":"+fp)+'">')
+            label="Vypnúť blokovanie pravidla" if current else "Povoliť blokovanie pravidla"
+            out.append('<label><input type="checkbox" required name="confirm" value="apply"> Potvrdzujem: '+label+'</label><button>'+label+'</button></form>')
+        out.append('</details>')
+    return "".join(out)
