@@ -29,6 +29,7 @@ jobs:
       - run: python3 hacz_suricata/ips-history-test.py
       - run: python3 hacz_suricata/ips-history-store-test.py
       - run: python3 hacz_suricata/ips-history-panel-test.py
+      - run: python3 hacz_suricata/ips-history-collect-test.py
       - run: python3 hacz_suricata/ips-launch-plan-test.py
   inline-lab:
     runs-on: ubuntu-latest
