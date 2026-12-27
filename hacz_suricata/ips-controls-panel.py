@@ -15,7 +15,7 @@ def render(status, principal, csrf, *, enabled=False, deactivate_available=False
     if isinstance(approved,dict):
         summary+="<p>Blokovacie pravidlá: "+str(len(approved))+"</p>"
     actions=[]
-    if state=="running" and not recovery:
+    if state=="running":
         if deactivate_available is True:
             actions.append(("deactivate","Deaktivovať blokovanie pravidlami"))
         actions.append(("stop","Zastaviť IPS (môže prerušiť sieť)"))
@@ -111,7 +111,7 @@ def render_exception_forms(rows, csrf):
         out.append('<label><input type="checkbox" required name="confirm" value="draft"> Odstrániť návrh '+e(row["ip"])+' / '+e(row["sid"] if row["sid"] is not None else "bypass")+'</label><button>Odstrániť návrh</button></form>')
     return "".join(out)+"</section>"
 
-def render_saved_approvals(rows):
+def render_saved_approvals(rows, active=None, csrf=None, revision=None):
     """Distinguish persisted reviews from currently enforced blocking rules."""
     e=lambda value:html.escape(str(value),quote=True)
     out=["<h3>Uložené schválenia pravidiel</h3>",
@@ -120,4 +120,15 @@ def render_saved_approvals(rows):
          " / Vyžaduje kontrolu: "+str(sum(r["state"]!="unchanged" for r in rows))+"</p>"]
     for row in rows:
         out.append("<p>SID "+e(row["sid"])+" — "+("Nezmenené" if row["state"]=="unchanged" else "Vyžaduje kontrolu")+"</p>")
+    if isinstance(active,dict) and csrf and revision:
+        eligible=[row for row in rows if row["state"]=="unchanged" and row["sid"] not in active]
+        if eligible:
+            out.append('<form method="post" action="./ips/preview">')
+            for name,value in (("csrf",csrf),("revision",revision)):
+                out.append('<input type="hidden" name="'+name+'" value="'+e(value)+'">')
+            out.append("<p>Vyber nezmenené schválenia na obnovenie cez existujúci náhľad politiky.</p>")
+            for row in eligible[:50]:
+                value="add:"+str(row["sid"])+":"+row["fingerprint"]
+                out.append('<label><input type="checkbox" name="change" value="'+e(value)+'"> Obnoviť SID '+e(row["sid"])+'</label>')
+            out.append("<button>Skontrolovať obnovenie schválení</button></form>")
     return "".join(out)
