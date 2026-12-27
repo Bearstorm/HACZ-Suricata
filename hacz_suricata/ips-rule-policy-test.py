@@ -131,5 +131,23 @@ class PolicyTests(unittest.TestCase):
             module["save_approval_draft"](path,A,{})
             self.assertEqual(module["load_approval_draft"](path,A),[])
 
+    def test_scoped_exception_candidate(self):
+        module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+        source=A+"\n"+B
+        approvals={1:module["fingerprint"](A),2:module["fingerprint"](B)}
+        entry={"kind":"rule_ip","ip":"192.0.2.1","sid":1,"reason":"False positive"}
+        saved=module["exception_catalog"](source,[entry])
+        result,stale=module["render_exception_policy"](source,approvals,saved)
+        lines=result.splitlines()
+        self.assertIn("drop udp [!192.0.2.1] any -> [!192.0.2.1] any",lines[0])
+        self.assertEqual(lines[1],B)
+        self.assertEqual(stale,[])
+        with self.assertRaises(ValueError):
+            module["render_exception_policy"](source.replace("rev:1","rev:2"),approvals,saved)
+        self.assertEqual(module["render_exception_policy"](source,approvals,[]),module["render_reviewed"](source,approvals))
+        unsupported=A.replace("udp any","udp $HOME_NET")
+        with self.assertRaises(ValueError):
+            module["render_exception_policy"](unsupported,{1:module["fingerprint"](unsupported)},module["exception_catalog"](unsupported,[entry]))
+
 if __name__=="__main__":
     unittest.main()
