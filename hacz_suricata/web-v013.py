@@ -7,6 +7,7 @@ import json
 import os
 import runpy
 import secrets
+import signal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import time
 from pathlib import Path
@@ -152,7 +153,7 @@ def page(accept_language="",history_query="",controls_html=""):
             +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("Experimental IPS","Experimentálne IPS")+'</h2><p>'+t("Passive IDS remains active according to existing settings. Inline activation is not available in this build.","Pasívne IDS zostáva podľa existujúcich nastavení. Aktivácia inline IPS v tejto zostave nie je dostupná.")+'</p>'+ips_html+'</section><section id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></html>')
 
 class Handler(BaseHTTPRequestHandler):
-    # Explicit injection only: the existing entrypoint never enables IPS.
+    # Authorization remains closed until the Supervisor trust contract is verified.
     ips_control = None
     ips_trusted_supervisor = False
     def ips_context(self):
@@ -294,10 +295,25 @@ def ingress_port():
 
 if __name__ == "__main__":
     port = ingress_port()
+    # Initialize the actual controller, without enabling unverified ingress actions.
+    Handler.ips_control = runpy.run_path("/opt/hacz-ips/ips-runtime.py")["addon_control"](ROOT, enabled=False)
+    Handler.ips_trusted_supervisor = False
     server = HTTPServer(("0.0.0.0", port), Handler)
     print(f"HACZ INGRESS PORT {port}", flush=True)
     server.timeout = 2
-    while True:
-        server.handle_request()
-        if os.environ.get("HACZ_HEARTBEAT"):
-            Path(os.environ["HACZ_HEARTBEAT"]).write_text("alive")
+    running = True
+    def shutdown(*_):
+        global running
+        running = False
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+    try:
+        while running:
+            server.handle_request()
+            if os.environ.get("HACZ_HEARTBEAT"):
+                Path(os.environ["HACZ_HEARTBEAT"]).write_text("alive")
+    finally:
+        try:
+            Handler.ips_control.shutdown()
+        finally:
+            server.server_close()
