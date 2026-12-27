@@ -50,6 +50,10 @@ with (directory/"process.log").open("w") as log:
             time.sleep(.2)
         result=history["tick"](directory,state,min_free=0,rotate_bytes=1)
         assert result["state"]=="rotation_pending",result
+        # Suricata 7 reopens lazily on the next EVE write.
+        # Produce a new alert BEFORE waiting for the old inode to close.
+        blocked=subprocess.run(["ip","netns","exec","haczleft","ping","-c","2","-W","1","198.18.0.2"],timeout=10)
+        assert blocked.returncode==1
         deadline=time.monotonic()+45
         while pending.exists():
             result=history["tick"](directory,state,min_free=0)
@@ -59,10 +63,6 @@ with (directory/"process.log").open("w") as log:
         assert eve.is_file(),"New EVE file missing"
         store=runpy.run_path("/opt/hacz-ips/ips-history-store.py")
         assert store["read"](state/"history.sqlite","blocked",signature_id=990001)
-        # Generate another blocked event after reopening, and preserve the
-        # existing outer lab assertions against the current EVE file.
-        blocked=subprocess.run(["ip","netns","exec","haczleft","ping","-c","2","-W","1","198.18.0.2"],timeout=10)
-        assert blocked.returncode==1
         deadline=time.monotonic()+15
         while True:
             result=history["tick"](directory,state,min_free=0)
