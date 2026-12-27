@@ -83,6 +83,30 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                         except PermissionError:
                             opened=True
                         if opened: break
+                    if not opened and (result.get("offset")!=info.st_size or result.get("skipping")):
+                        # Only a closed inode can have a terminal incomplete record.
+                        # Preserve the remaining bytes instead of silently discarding them.
+                        offset=result.get("offset",0)
+                        remaining=info.st_size-offset
+                        if 0<=remaining<=65536:
+                            with pending.open("rb") as tail:
+                                tail.seek(offset)
+                                data=tail.read(65537)
+                            if b"\n" not in data and len(data)==remaining:
+                                import tempfile
+                                # At most one bounded diagnostic tail; no unbounded archive.
+                                fd,name=tempfile.mkstemp(prefix=".tail-",dir=root)
+                                try:
+                                    with os.fdopen(fd,"wb") as out:
+                                        out.write(data)
+                                        out.flush()
+                                        os.fsync(out.fileno())
+                                    os.replace(name,root/"rotation-tail.bin")
+                                finally:
+                                    if os.path.exists(name): os.unlink(name)
+                                result["terminal_tail_bytes"]=remaining
+                                result["offset"]=info.st_size
+                                result["skipping"]=False
                     if not opened and result.get("offset")==info.st_size and not result.get("skipping"):
                         cursor.unlink(missing_ok=True)
                         pending.unlink()
