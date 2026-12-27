@@ -7,12 +7,16 @@ from pathlib import Path
 HERE=Path(__file__).parent
 store=runpy.run_path(str(HERE/"ips-history-store.py"))
 def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
+    if type(batch_bytes) is not int or not 65537<=batch_bytes<=4194304:
+        raise ValueError("Invalid collection budget")
     eve,database,cursor=map(Path,(eve,database,cursor))
     if shutil.disk_usage(database.parent).free<min_free:
         return {"state":"storage_guard","events":0}
     try:
         prior=json.loads(cursor.read_text())
     except (OSError,ValueError):
+        prior={}
+    if not isinstance(prior,dict):
         prior={}
     with eve.open("rb") as stream:
         info=os.fstat(stream.fileno())
@@ -23,7 +27,7 @@ def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
         stream.seek(offset)
         events=[]
         remaining=batch_bytes
-        while remaining>0 and len(events)<200:
+        while remaining>=65537 and len(events)<200:
             pos=stream.tell()
             line=stream.readline(min(remaining,65537))
             if not line:
