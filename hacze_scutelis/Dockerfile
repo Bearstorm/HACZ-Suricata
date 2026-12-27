@@ -66,6 +66,7 @@ COPY live-preflight-v013.py /live-preflight-v013.py
 COPY interface-selection-v013.py /interface-selection-v013.py
 
 COPY logo-en.svg logo-sk.svg logo-en.png logo-sk.png logo.png icon.png favicon.ico /
+COPY config.yaml /config.yaml
 COPY web-v013.py /web-v013.py
 COPY mqtt-optional-v013.py /mqtt-optional-v013.py
 
