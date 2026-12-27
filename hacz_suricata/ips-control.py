@@ -2,11 +2,12 @@
 import threading
 
 class Control:
-    def __init__(self, controller, *, enabled=False, launch=None, deactivate=None):
+    def __init__(self, controller, *, enabled=False, launch=None, deactivate=None, approve=None):
         self._controller=controller
         self._enabled=enabled is True
         self._launch=launch
         self._deactivate=deactivate
+        self._approve=approve
         self._lock=threading.RLock()
 
     def status(self):
@@ -16,6 +17,15 @@ class Control:
                     "controls_enabled":self._enabled,
                     "deactivation_available":self._enabled and self._deactivate is not None,
                     "activation_available":self._enabled and self._launch is not None}
+
+    def apply_approvals(self, approvals):
+        """Trusted caller only; serialized with all other engine actions."""
+        with self._lock:
+            if not self._enabled or self._approve is None:
+                raise PermissionError("Policy changes disabled")
+            if self._controller.status()["state"]!="running" or self._controller.recovery_required():
+                raise RuntimeError("No healthy owned engine")
+            return self._approve(approvals)
 
     def shutdown(self):
         """Stop only the engine owned by this controller."""
