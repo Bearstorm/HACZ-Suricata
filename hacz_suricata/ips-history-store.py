@@ -21,7 +21,7 @@ def ingest(path, events, *, max_rows=10000, retention_days=30, now=None):
                 break
             if not isinstance(event,dict) or event.get("verdict") not in ("blocked","detected","unknown"):
                 continue
-            fields={"timestamp":64,"source_ip":64,"destination_ip":64,"signature":512,"signature_id":32,"severity":8,"verdict":16}
+            fields={"timestamp":64,"source_ip":64,"destination_ip":64,"signature":512,"signature_id":32,"severity":8,"verdict":16,"source_port":5,"destination_port":5,"protocol":16,"category":128,"rule_action":16}
             safe={key:str(event.get(key,""))[:size] for key,size in fields.items()}
             try:
                 dt=datetime.fromisoformat(safe["timestamp"])
@@ -35,6 +35,10 @@ def ingest(path, events, *, max_rows=10000, retention_days=30, now=None):
             for key in ("source_ip","destination_ip"):
                 try: safe[key]=str(ipaddress.ip_address(safe[key]))
                 except ValueError: pass
+            for key in ("source_port","destination_port"):
+                value=safe[key]
+                if not value.isascii() or not value.isdigit() or not 0<=int(value)<=65535:
+                    safe[key]=""
             raw=json.dumps(safe,sort_keys=True,ensure_ascii=True)
             fingerprint=hashlib.sha256(raw.encode()).hexdigest()
             db.execute("INSERT OR IGNORE INTO history VALUES (?,?,?,?)",(fingerprint,ts,safe["verdict"],raw))
