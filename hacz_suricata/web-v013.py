@@ -249,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
             policy=runpy.run_path("/opt/hacz-ips/ips-rule-policy.py")
             try:
                 saved=policy["load_approval_draft"](ROOT/"status/ips-approvals.json",source_text)
-                result+=panel["render_saved_approvals"](saved)
+                result+=panel["render_saved_approvals"](saved, status.get("approved_rules") if status.get("controls_enabled") is True and not status.get("recovery_required") else None, token, status.get("policy_revision"))
             except (OSError,ValueError,TypeError):
                 result+="<p>Uložené schválenia nedostupné</p>"
             rows=policy["load_reviewed_exceptions"](ROOT/"status/ips-exceptions.json",source_text)
