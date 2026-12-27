@@ -63,4 +63,39 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(handle_approvals(self.control,**dict(args,body=args["body"]+b"&revision="+revision.encode()),require_revision=True),204)
         self.control.apply_approvals.assert_called_once_with({123:"a"*64},expected_revision=revision)
 
+    def test_batch_preview_and_sealed_confirmation(self):
+        import tempfile
+        from urllib.parse import urlencode
+        adapter=runpy.run_path(str(Path(__file__).with_name("ips-http-adapter.py")))
+        policy=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+        first='alert icmp any any -> any any (msg:"First"; sid:123; rev:1;)'
+        second='alert icmp any any -> any any (msg:"Second"; sid:124; rev:1;)'
+        third='alert icmp any any -> any any (msg:"Third"; sid:125; rev:1;)'
+        a,b,c=map(policy["fingerprint"],(first,second,third))
+        revision="a"*32
+        self.control.status.return_value={"process":{"state":"running"},"approved_rules":{123:a,125:c},
+            "policy_revision":revision,"controls_enabled":True,"recovery_required":False}
+        args=dict(peer="172.30.32.2",headers=self.headers,expected_csrf="test",trusted_supervisor=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/"source.rules"
+            source.write_text("\n".join((first,second,third))+"\n")
+            body=urlencode([("csrf","test"),("revision",revision),("change","remove:123:"+a),("change","add:124:"+b)]).encode()
+            current,desired,rev=adapter["preview"](self.control,**args,body=body,source=source)
+            self.assertEqual(current,{123:a,125:c})
+            self.assertEqual(desired,{124:b,125:c})
+            self.control.apply_approvals.assert_not_called()
+            with self.assertRaises(RuntimeError):
+                adapter["preview"](self.control,**args,body=body.replace(b"add:124".replace(b":",b"%3A"),b"add%3A126"),source=source)
+            key=b"server-private-key"
+            seal=adapter["policy_seal"](key,"test",rev,desired)
+            fields=[("csrf","test"),("revision",rev),("confirm","apply"),("rule","124:"+b),("rule","125:"+c)]
+            submit=lambda extra:adapter["handle_approvals"](self.control,**args,method="POST",
+                require_revision=True,require_seal=True,seal_key=key,body=urlencode(extra).encode())
+            self.assertEqual(submit(fields),403)
+            self.assertEqual(submit(fields+[("seal","0"*64)]),403)
+            self.assertEqual(submit(fields[:-1]+[("seal",seal)]),403)
+            self.control.apply_approvals.assert_not_called()
+            self.assertEqual(submit(fields+[("seal",seal)]),204)
+            self.control.apply_approvals.assert_called_once_with(desired,expected_revision=revision)
+
 if __name__=="__main__": unittest.main()
