@@ -1,0 +1,53 @@
+import runpy
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+Control=runpy.run_path(str(Path(__file__).with_name("ips-control.py")))["Control"]
+
+class ControlTests(unittest.TestCase):
+    def setUp(self):
+        self.controller=Mock()
+        self.controller.status.return_value={"state":"stopped","exit_code":None}
+        self.controller.recovery_required.return_value=False
+        self.launch=Mock()
+        self.deactivate=Mock()
+    def control(self,enabled=True):
+        return Control(self.controller,enabled=enabled,launch=self.launch,deactivate=self.deactivate)
+    def test_disabled_default(self):
+        c=Control(self.controller,launch=self.launch)
+        self.assertFalse(c.status()["activation_available"])
+        for action in ("start","stop","deactivate","acknowledge"):
+            with self.assertRaises(PermissionError): c.execute(action)
+        self.launch.assert_not_called()
+        self.controller.stop.assert_not_called()
+        self.controller.acknowledge_recovery.assert_not_called()
+    def test_start(self):
+        self.control().execute("start")
+        self.launch.assert_called_once_with()
+    def test_recovery_blocks_start(self):
+        self.controller.recovery_required.return_value=True
+        with self.assertRaises(RuntimeError): self.control().execute("start")
+        self.launch.assert_not_called()
+    def test_running(self):
+        self.controller.status.return_value={"state":"running","exit_code":None}
+        c=self.control()
+        for action in ("start","acknowledge"):
+            with self.assertRaises(RuntimeError): c.execute(action)
+        c.execute("deactivate")
+        self.deactivate.assert_called_once_with()
+        c.execute("stop")
+        self.controller.stop.assert_called_once_with()
+    def test_unknown_action(self):
+        for action in (None,{}, "restart", "start --arg"):
+            with self.assertRaises(ValueError): self.control().execute(action)
+        self.launch.assert_not_called()
+    def test_acknowledge_never_starts(self):
+        self.control().execute("acknowledge")
+        self.controller.acknowledge_recovery.assert_called_once_with()
+        self.launch.assert_not_called()
+    def test_no_owned_engine(self):
+        for action in ("stop","deactivate"):
+            with self.assertRaises(RuntimeError): self.control().execute(action)
+        self.deactivate.assert_not_called()
+        self.controller.stop.assert_not_called()
+if __name__=="__main__": unittest.main()
