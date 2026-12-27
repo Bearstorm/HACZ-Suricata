@@ -229,4 +229,46 @@ class ProcessTests(unittest.TestCase):
             finally:
                 first.stop()
 
+    def test_controller_crash_requires_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock=Path(tmp)/"owner.lock"
+            module=Path(__file__).with_name("ips-process.py").resolve()
+            # Child reads stdin until the outer test closes the pipe. It
+            # inherits the ownership descriptor from the controller.
+            script = """
+import os, runpy, subprocess, sys
+Controller=runpy.run_path(sys.argv[1])["ProcessController"]
+def spawn(argv, **kwargs):
+    kwargs["stdin"]=sys.stdin
+    return subprocess.Popen(argv, **kwargs)
+controller=Controller(spawn=spawn,lock_path=sys.argv[2])
+controller.start([sys.executable,"-c","import sys; sys.stdin.read()"],validated=True)
+print("started",flush=True)
+os._exit(17)
+"""
+            with subprocess.Popen([sys.executable,"-c",script,str(module),str(lock)],
+                                  stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as parent:
+                try:
+                    self.assertEqual(parent.wait(timeout=10),17)
+                    contender=Controller(lock_path=lock)
+                    self.assertTrue(contender.recovery_required())
+                    with self.assertRaises(BlockingIOError):
+                        contender.acknowledge_recovery()
+                finally:
+                    parent.stdin.close()
+                # The child has a bounded exit path via EOF. Retry the
+                # acknowledgement only once the inherited lock is released.
+                import time
+                deadline=time.monotonic()+10
+                while True:
+                    try:
+                        self.assertTrue(contender.acknowledge_recovery())
+                        break
+                    except BlockingIOError:
+                        if time.monotonic()>=deadline:
+                            raise
+                        time.sleep(.05)
+                self.assertFalse(contender.recovery_required())
+
 if __name__=="__main__": unittest.main()
