@@ -33,6 +33,8 @@ class Control:
                     "policy_revision":self._revision,
                     "approved_rules":dict(self._approved) if running and self._policy_known else None,
                     "readiness_reason":ready.get("reason","unknown"),
+                    "storage_pressure":self._storage_fault,
+                    "policy_known":running and self._policy_known,
                     "recovery_required":self._controller.recovery_required(),
                     "controls_enabled":self._enabled,
                     "deactivation_available":self._enabled and self._deactivate is not None,
