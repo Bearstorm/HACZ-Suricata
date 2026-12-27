@@ -24,6 +24,7 @@ jobs:
       - run: python3 hacz_suricata/ips-ingress-auth-test.py
       - run: python3 hacz_suricata/ips-http-dispatch-test.py
       - run: python3 hacz_suricata/ips-http-adapter-test.py
+      - run: python3 hacz_suricata/ips-http-integration-test.py
       - run: python3 hacz_suricata/ips-launch-plan-test.py
   inline-lab:
     runs-on: ubuntu-latest
