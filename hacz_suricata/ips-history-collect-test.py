@@ -42,4 +42,16 @@ class Tests(unittest.TestCase):
             self.assertEqual(result["state"],"ok")
             self.assertEqual(result["invalid"],1)
             self.assertEqual(service["tick"](p,state,min_free=0)["invalid"],0)
+    def test_retention_when_engine_stopped(self):
+        service=runpy.run_path(str(Path(__file__).with_name("ips-history-service.py")))
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp); state=p/"state"; state.mkdir()
+            from datetime import timedelta
+            now=datetime.now(timezone.utc)
+            rows=[{"timestamp":(now-timedelta(days=d)).isoformat(),"verdict":"blocked","signature_id":d+1} for d in (0,2,5)]
+            db=state/"history.sqlite"
+            m["store"]["ingest"](db,rows)
+            self.assertEqual(len(m["store"]["read"](db)),3)
+            self.assertEqual(service["tick"](p,state,min_free=0,retention_days=1)["state"],"waiting_for_eve")
+            self.assertEqual(len(m["store"]["read"](db)),1)
 if __name__=="__main__": unittest.main()
