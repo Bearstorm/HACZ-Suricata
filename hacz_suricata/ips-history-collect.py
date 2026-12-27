@@ -1,5 +1,6 @@
 """Bounded incremental history ingestion for an isolated IPS EVE stream."""
 import os
+import stat
 import json
 import runpy
 import shutil
@@ -18,8 +19,11 @@ def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576,ma
         prior={}
     if not isinstance(prior,dict):
         prior={}
-    with eve.open("rb") as stream:
+    fd=os.open(eve,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,"rb") as stream:
         info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("EVE must be a regular file")
         identity=[info.st_dev,info.st_ino]
         offset=prior.get("offset",0) if prior.get("identity")==identity else 0
         if type(offset) is not int or not 0<=offset<=info.st_size:
@@ -52,7 +56,7 @@ def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576,ma
             if not isinstance(event,dict) or event.get("event_type")!="alert" or not isinstance(event.get("alert"),dict):
                 continue
             alert=event["alert"]
-            events.append({"timestamp":event.get("timestamp",""),"source_ip":event.get("src_ip",""),"destination_ip":event.get("dest_ip",""),"signature":alert.get("signature",""),"signature_id":alert.get("signature_id",""),"severity":alert.get("severity",""),"verdict":{"blocked":"blocked","allowed":"detected"}.get(str(alert.get("action")),"unknown")})
+            events.append({"timestamp":event.get("timestamp",""),"source_ip":event.get("src_ip",""),"destination_ip":event.get("dest_ip",""),"signature":alert.get("signature",""),"signature_id":alert.get("signature_id",""),"severity":alert.get("severity",""),"source_port":event.get("src_port",""),"destination_port":event.get("dest_port",""),"protocol":event.get("proto",""),"category":alert.get("category",""),"rule_action":alert.get("action",""),"verdict":{"blocked":"blocked","allowed":"detected"}.get(str(alert.get("action")),"unknown")})
         offset=stream.tell()
     store["ingest"](database,events,max_rows=max_rows,retention_days=retention_days)
     import tempfile
