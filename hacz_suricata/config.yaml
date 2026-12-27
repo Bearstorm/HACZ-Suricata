@@ -16,6 +16,10 @@ ingress_port: 0
 panel_icon: mdi:shield-search
 panel_title: HACZ Suricata
 options:
+  mode: ids
+  inline_a: ""
+  inline_b: ""
+  confirm_inline: false
   language: auto
   capture_interface: auto
   live_capture: false
@@ -24,6 +28,10 @@ options:
   update_interval_hours: 24
   et_pro_key: ""
 schema:
+  mode: list(ids|ips)
+  inline_a: str?
+  inline_b: str?
+  confirm_inline: bool
   language: list(auto|en|sk)
   capture_interface: str
   live_capture: bool
