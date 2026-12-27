@@ -54,10 +54,21 @@ class ProcessController:
         if not directory.is_dir() or config.parent!=directory or rules.parent!=directory:
             raise ValueError("Isolated candidate directory required")
         def prepare():
-            receipt=validation["validate"](config,rules,runner)
+            import yaml
+            before=(validation["digest"](config),validation["digest"](rules))
+            settings=yaml.safe_load(config.read_text())
+            if not isinstance(settings,dict) or settings.get("default-rule-path")!=str(directory) or settings.get("rule-files")!=[rules.name] or "include" in settings:
+                raise ValueError("Configuration must reference only the validated candidate rules")
+            def configured_validation(argv,**kwargs):
+                # Validate the same configured rule set used at runtime.
+                idx=argv.index("-S")
+                return runner(argv[:idx]+argv[idx+2:],**kwargs)
+            receipt=validation["validate"](config,rules,configured_validation)
+            if (receipt["config_sha256"],receipt["rules_sha256"])!=before:
+                raise RuntimeError("Candidate changed during preparation")
             if not validation["matches"](config,rules,receipt):
                 raise RuntimeError("Candidate changed before launch")
-        argv=[*prefix,"suricata","--af-packet","-c",str(config),"-S",str(rules),"-l",str(directory)]
+        argv=[*prefix,"suricata","--af-packet","-c",str(config),"-l",str(directory)]
         return self.start(argv,prepare=prepare)
 
     def stop(self, timeout=5):
