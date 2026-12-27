@@ -20,4 +20,18 @@ class InventoryTests(unittest.TestCase):
             self.assertFalse(i["no_routes"])
             self.assertFalse(i["dedicated"])
             self.assertFalse(i["offloads_verified"])
+    def test_selected_offloads(self):
+        from unittest.mock import Mock
+        verify=runpy.run_path(str(Path(__file__).with_name("ips-inventory.py")))["verified_inventory"]
+        opts={"mode":"ips","confirm_inline":True,"inline_a":"a","inline_b":"b"}
+        def reader():
+            return {n:dict(physical=True,carrier=True,no_addresses=True,no_routes=True,no_master=True,dedicated=False,offloads_verified=False) for n in ("a","b","management")}
+        runner=Mock()
+        runner.return_value.stdout="\n".join(k+": off" for k in ("generic-receive-offload","generic-segmentation-offload","tcp-segmentation-offload","tx-checksumming","large-receive-offload"))
+        result=verify(opts,reader=reader,runner=runner)
+        self.assertTrue(result["a"]["offloads_verified"])
+        self.assertTrue(result["b"]["dedicated"])
+        self.assertFalse(result["management"]["dedicated"])
+        runner.return_value.stdout="generic-receive-offload: on"
+        self.assertFalse(verify(opts,reader=reader,runner=runner)["a"]["offloads_verified"])
 if __name__=="__main__": unittest.main()
