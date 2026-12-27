@@ -36,7 +36,9 @@ build=runpy.run_path('hacz_suricata/ips-full-config.py')['build']
 (p/'config.yaml').write_text(build(base,'ips0','ips1',p))
 (p/'test.rules').write_text('drop icmp any any -> any any (msg:"HACZ LAB DROP"; itype:8; sid:990001; rev:1;)\n')
 PY
-python3 hacz_suricata/ips-lab-process.py "$tmp"
+# Standalone laboratory: no optional services or broker are started.
+# Remove integration credentials from the environment of the controller.
+env -u SUPERVISOR_TOKEN -u MQTT_HOST -u MQTT_USER -u MQTT_PASSWORD python3 hacz_suricata/ips-lab-process.py "$tmp"
 python3 - "$tmp/eve.json" <<'PY'
 import json,sys
 events=[json.loads(line) for line in open(sys.argv[1])]
