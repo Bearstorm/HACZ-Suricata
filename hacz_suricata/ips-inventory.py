@@ -18,9 +18,9 @@ def inventory(ip_reader=None, sys_root=Path("/sys/class/net")):
         result[name]={
             "physical":(p/"device").exists() and link.get("link_type")=="ether",
             "carrier": "LOWER_UP" in link.get("flags",[]),
-            "no_addresses":not any(a.get("addr_info") for a in addresses if a.get("ifname")==name),
+            "no_addresses":any(a.get("ifname")==name and isinstance(a.get("addr_info"),list) for a in addresses) and not any(a.get("addr_info") for a in addresses if a.get("ifname")==name),
             "no_routes":not any(r.get("dev")==name or any(n.get("dev")==name for n in r.get("nexthops",[])) for r in routes),
-            "no_master":not link.get("master") and not (p/"master").exists(),
+            "no_master":not link.get("master") and not (p/"master").exists() and not any(p.glob("upper_*")) and not any(p.glob("lower_*")),
             "dedicated":False,
             "offloads_verified":False,
             "mtu":link.get("mtu"),
