@@ -87,7 +87,7 @@ class ProcessTests(unittest.TestCase):
             directory=Path(tmp)
             config=directory/"config.yaml"
             rules=directory/"test.rules"
-            config.write_text("config")
+            config.write_text("default-rule-path: "+str(directory)+"\nrule-files: [test.rules]\n")
             rules.write_text("rules")
             lock=directory/"owner.lock"
             contender=Controller(lock_path=lock)
@@ -98,16 +98,17 @@ class ProcessTests(unittest.TestCase):
                     contender.start(["test"],validated=True)
                 self.assertEqual(args[0][0:2],["suricata","-T"])
                 self.assertTrue(kwargs["check"])
+                self.assertNotIn("-S",args[0])
             result=controller.start_candidate(config,rules,directory,runner=runner)
             self.assertEqual(result["state"],"exited")
-            self.assertEqual(spawn.call_args.args[0],["suricata","--af-packet","-c",str(config),"-S",str(rules),"-l",str(directory)])
+            self.assertEqual(spawn.call_args.args[0],["suricata","--af-packet","-c",str(config),"-l",str(directory)])
 
     def test_candidate_validation_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory=Path(tmp)
             config=directory/"config.yaml"
             rules=directory/"test.rules"
-            config.write_text("config")
+            config.write_text("default-rule-path: "+str(directory)+"\nrule-files: [test.rules]\n")
             rules.write_text("rules")
             lock=directory/"owner.lock"
             spawn=Mock()
@@ -128,7 +129,7 @@ class ProcessTests(unittest.TestCase):
             directory=Path(tmp)
             config=directory/"config.yaml"
             rules=directory/"test.rules"
-            config.write_text("config")
+            config.write_text("default-rule-path: "+str(directory)+"\nrule-files: [test.rules]\n")
             rules.write_text("rules")
             spawn=Mock()
             controller=Controller(spawn=spawn,lock_path=directory/"owner.lock")
@@ -137,6 +138,21 @@ class ProcessTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 controller.start_candidate(config,rules,directory,runner=runner)
             spawn.assert_not_called()
+
+    def test_candidate_refuses_unrelated_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            config=directory/"config.yaml"
+            rules=directory/"test.rules"
+            rules.write_text("rules")
+            config.write_text("default-rule-path: "+str(directory)+"\nrule-files: [other.rules]\n")
+            spawn=Mock()
+            runner=Mock()
+            controller=Controller(spawn=spawn,lock_path=directory/"owner.lock")
+            with self.assertRaises(ValueError):
+                controller.start_candidate(config,rules,directory,runner=runner)
+            spawn.assert_not_called()
+            runner.assert_not_called()
 
     def test_candidate_requires_ownership(self):
         with self.assertRaises(RuntimeError):
