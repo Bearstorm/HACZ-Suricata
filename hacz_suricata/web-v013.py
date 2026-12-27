@@ -241,6 +241,16 @@ class Handler(BaseHTTPRequestHandler):
                 result+=panel["render_catalog"](catalog(source.read_text(),rule_query),status["approved_rules"],token,rule_query,revision=status["policy_revision"])
             except (OSError,ValueError,TypeError):
                 result+="<p>Rule catalog unavailable / Katalóg pravidiel nedostupný</p>"
+        try:
+            snapshot=ROOT/"ips-runtime/source.rules"
+            if snapshot.is_symlink() or (snapshot.exists() and snapshot.stat().st_size>128*1024**2):
+                raise ValueError("Unsafe rule snapshot")
+            source_text=snapshot.read_text() if snapshot.is_file() else ""
+            policy=runpy.run_path("/opt/hacz-ips/ips-rule-policy.py")
+            rows=policy["load_reviewed_exceptions"](ROOT/"status/ips-exceptions.json",source_text)
+            result+=panel["render_exception_drafts"](rows)
+        except (OSError,ValueError,TypeError):
+            result+="<p>Výnimky nedostupné / Exception drafts unavailable</p>"
         return result+audit_view(ROOT)
     def ips_post(self, approvals=False, preview=False):
         identity, token = self.ips_context()
