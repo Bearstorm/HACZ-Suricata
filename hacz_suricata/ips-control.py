@@ -15,6 +15,7 @@ class Control:
         self._storage_fault=False
         self._readiness=readiness
         self._policy_known=False
+        self._outcome="idle"
         self._approved={}
         self._revision=secrets.token_hex(16)
 
@@ -32,6 +33,7 @@ class Control:
                     ready={"ready":False,"reason":"preflight_error"}
             return {"process":process,
                     "policy_state":("blocking" if self._approved else "detection") if running and self._policy_known else ("unknown" if running else "stopped"),
+                    "policy_outcome":self._outcome,
                     "policy_revision":self._revision,
                     "approved_rules":dict(self._approved) if running and self._policy_known else None,
                     "active_exceptions":[dict(row) for row in self._exceptions] if running and self._policy_known else None,
@@ -56,6 +58,11 @@ class Control:
                 print("IPS storage: "+("recovered" if healthy else "pressure; operator action required"),flush=True)
             self._storage_fault=not healthy
             return healthy
+
+    def _failed_update(self,error):
+        self._outcome=getattr(error,"policy_outcome","unknown")
+        if self._outcome not in ("validation_failed","rolled_back"):
+            self._policy_known=False
 
     def apply_approvals(self, approvals, *, expected_revision=None, exceptions=None):
         """Trusted caller only; serialized with all other engine actions."""
@@ -99,9 +106,10 @@ class Control:
             self._revision=secrets.token_hex(16)
             try:
                 stale=self._approve_exceptions(approvals,exceptions=desired) if desired or exceptions is not None else self._approve(approvals)
-            except Exception:
-                self._policy_known=False
+            except Exception as error:
+                self._failed_update(error)
                 raise
+            self._outcome="applied"
             self._approved={sid:fp for sid,fp in approvals.items() if sid not in (stale or [])}
             self._exceptions=desired
             self._policy_known=True
@@ -127,7 +135,9 @@ class Control:
                     raise RuntimeError("Storage prerequisite failed")
                 self._revision=secrets.token_hex(16)
                 self._policy_known=False
+                self._outcome="start_failed"
                 self._launch()
+                self._outcome="started"
                 self._approved={}
                 self._exceptions=[]
                 self._policy_known=True
@@ -143,9 +153,10 @@ class Control:
                 self._revision=secrets.token_hex(16)
                 try:
                     self._deactivate()
-                except Exception:
-                    self._policy_known=False
+                except Exception as error:
+                    self._failed_update(error)
                     raise
+                self._outcome="deactivated"
                 self._approved={}
                 self._exceptions=[]
                 self._policy_known=True

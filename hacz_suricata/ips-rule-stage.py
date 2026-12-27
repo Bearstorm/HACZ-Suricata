@@ -19,7 +19,7 @@ def stage(source, approved, config, destination, validator=None, *, exceptions=N
         candidate = Path(tmp)/"candidate.rules"
         candidate.write_text(content)
         if validator is None:
-            subprocess.run(["suricata","-T","-c",str(config.resolve()),"-S",str(candidate),"-l",tmp],check=True,timeout=180)
+            subprocess.run(["suricata","-T","--init-errors-fatal","-c",str(config.resolve()),"-S",str(candidate),"-l",tmp],check=True,timeout=180)
         else:
             validator(candidate)
         with candidate.open("rb") as handle:

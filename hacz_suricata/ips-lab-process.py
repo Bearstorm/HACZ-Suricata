@@ -132,7 +132,24 @@ source=first+chr(10)+second+chr(10)
 (root/"source.rules").write_text(source)
 rows=policy["exception_catalog"](source,[dict(kind="rule_ip",ip="198.18.0.1",sid=990001,reason="lab")])
 approvals={990001:policy["fingerprint"](first),990002:policy["fingerprint"](second)}
-assert apply(root/"source.rules",approvals,root/"config.yaml",root/"test.rules",root/"command.sock",exceptions=rows)==[]
+args=(root/"source.rules",approvals,root/"config.yaml",root/"test.rules",root/"command.sock")
+assert apply(*args,exceptions=rows)==[]
+previous=(root/"test.rules").read_bytes()
+reload_rules=runpy.run_path("hacz_suricata/ips-emergency.py")["reload"]
+calls=[]
+def lose_first_confirmation(socket):
+    reload_rules(socket)
+    calls.append(True)
+    if len(calls)==1:
+        raise RuntimeError("Simulated lost acknowledgement")
+try:
+    apply(*args,reloader=lose_first_confirmation)
+except RuntimeError as error:
+    assert error.policy_outcome=="rolled_back"
+else:
+    raise AssertionError("Unexpected transaction success")
+assert len(calls)==2 and (root/"test.rules").read_bytes()==previous
+print("Real reload and confirmed rollback after lost acknowledgement",flush=True)
 """,str(directory))
         ping=["ip","netns","exec","haczleft","ping","-c","2","-W","2"]
         run(*ping,"198.18.0.2")
