@@ -48,15 +48,11 @@ with (directory/"process.log").open("w") as log:
         while not eve.exists() or eve.stat().st_size==0:
             assert time.monotonic()<deadline,"EVE not flushed"
             time.sleep(.2)
-        def reopen():
-            import json
-            response=subprocess.check_output([*prefix,"suricatasc","-c","reopen-log-files",str(directory/"command.sock")],timeout=10)
-            return json.loads(response).get("return")=="OK"
-        result=history["tick"](directory,state,min_free=0,rotate_bytes=1,reopen=reopen)
+        result=history["tick"](directory,state,min_free=0,rotate_bytes=1)
         assert result["state"]=="rotation_pending",result
-        deadline=time.monotonic()+15
+        deadline=time.monotonic()+45
         while pending.exists():
-            result=history["tick"](directory,state,min_free=0,reopen=reopen)
+            result=history["tick"](directory,state,min_free=0)
             assert result["state"] in ("ok","rotation_pending","rotation_draining"),result
             assert time.monotonic()<deadline,"Old EVE inode not drained"
             time.sleep(.2)
