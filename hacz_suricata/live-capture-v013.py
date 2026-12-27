@@ -12,6 +12,7 @@ HERE = Path(__file__).parent
 check = runpy.run_path(str(HERE / "live-preflight-v013.py"))["check"]
 Selection = runpy.run_path(str(HERE / "interface-selection-v013.py"))["Selection"]
 storage = runpy.run_path(str(HERE / "storage-guard-v011.py"))["storage_status"]
+Ownership = runpy.run_path("/opt/hacz-ips/ips-owner.py")["Ownership"]
 
 def write_status(active, reason, interface=None):
     path = ROOT / "status/capture.json"
@@ -39,6 +40,7 @@ def command(interface):
 
 def main():
     process = None
+    owner = Ownership(ROOT / "status/capture-owner.lock")
     active_interface = None
     rule_version = None
     retry_at = 0
@@ -74,17 +76,21 @@ def main():
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 reason = "preflight_error"
             if process is not None and process.poll() is not None:
+                owner.release()
                 process = None
                 retry_at = time.monotonic() + 60
             if reason != "ready" or interface != active_interface or (process is not None and version != rule_version):
                 stop(process)
+                owner.release()
                 process = None
             if reason == "ready" and process is None and time.monotonic() >= retry_at:
                 try:
-                    process = subprocess.Popen(command(interface))
+                    owner.acquire()
+                    process = subprocess.Popen(command(interface),pass_fds=(owner.fd,))
                     active_interface = interface
                     rule_version = version
-                except OSError:
+                except (OSError,RuntimeError):
+                    owner.release()
                     retry_at = time.monotonic() + 60
             active = process is not None and process.poll() is None
             write_status(active, "process_running" if active else ("retry_wait" if reason == "ready" else reason),
@@ -94,6 +100,7 @@ def main():
             time.sleep(2)
     finally:
         stop(process)
+        owner.release()
         write_status(False, "stopped")
 
 if __name__ == "__main__":
