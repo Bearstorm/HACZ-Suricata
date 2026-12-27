@@ -7,6 +7,11 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 m = runpy.run_path(str(Path(__file__).with_name("web-v013.py")))
+for version in ("2026.12.2","2026.12.10","2027.1.0","2030.12.1"):
+    assert m["supported_supervisor_version"](version),version
+for version in ("2026.12.1","2026.11.99","2025.12.2","2027.0.0","2027.13.0","2027.1.0b1","",None,2027):
+    assert not m["supported_supervisor_version"](version),version
+
 with tempfile.TemporaryDirectory() as d:
     root = Path(d)
     m["page"].__globals__["ROOT"] = root
