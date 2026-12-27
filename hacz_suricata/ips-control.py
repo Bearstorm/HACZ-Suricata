@@ -1,0 +1,42 @@
+"""Experimental in-process action boundary. No HTTP routes or production activation."""
+import threading
+
+class Control:
+    def __init__(self, controller, *, enabled=False, launch=None, deactivate=None):
+        self._controller=controller
+        self._enabled=enabled is True
+        self._launch=launch
+        self._deactivate=deactivate
+        self._lock=threading.RLock()
+
+    def status(self):
+        with self._lock:
+            return {"process":self._controller.status(),
+                    "recovery_required":self._controller.recovery_required(),
+                    "activation_available":self._enabled and self._launch is not None}
+
+    def execute(self, action):
+        """Accept only named actions, never caller-supplied commands or paths."""
+        with self._lock:
+            if not isinstance(action,str) or action not in ("start","stop","deactivate","acknowledge"):
+                raise ValueError("Unknown action")
+            if not self._enabled:
+                raise PermissionError("Experimental controls disabled")
+            state=self._controller.status()["state"]
+            if action=="start":
+                if self._launch is None or state=="running" or self._controller.recovery_required():
+                    raise RuntimeError("Start unavailable")
+                self._launch()
+            elif action=="stop":
+                if state!="running":
+                    raise RuntimeError("No owned engine running")
+                self._controller.stop()
+            elif action=="deactivate":
+                if state!="running" or self._deactivate is None:
+                    raise RuntimeError("Deactivation unavailable")
+                self._deactivate()
+            else:
+                if state=="running":
+                    raise RuntimeError("Engine still running")
+                self._controller.acknowledge_recovery()
+            return self.status()
