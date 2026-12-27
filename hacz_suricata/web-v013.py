@@ -252,6 +252,72 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError,ValueError,TypeError):
             result+="<p>Výnimky nedostupné / Exception drafts unavailable</p>"
         return result+audit_view(ROOT)
+    def exception_draft_post(self):
+        identity, token = self.ips_context()
+        if not identity or self.ips_control.status().get("controls_enabled") is not True:
+            return self.send(403,"Forbidden")
+        action="exception_draft"
+        code=400
+        try:
+            if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type()!="application/x-www-form-urlencoded":
+                return self.send(415,"Unsupported content type")
+            lengths=self.headers.get_all("Content-Length",[])
+            if len(lengths)!=1 or self.headers.get("Transfer-Encoding") is not None or not lengths[0].isascii() or not lengths[0].isdigit():
+                raise ValueError("Invalid length")
+            size=int(lengths[0])
+            if not 0<size<=4096:
+                raise ValueError("Invalid length")
+            body=self.rfile.read(size)
+            if len(body)!=size:
+                raise ValueError("Incomplete body")
+            form=parse_qs(body.decode("utf-8"),keep_blank_values=True,strict_parsing=True,max_num_fields=7)
+            if set(form)!={"csrf","action","kind","ip","sid","reason","confirm"} or any(len(v)!=1 for v in form.values()):
+                raise ValueError("Invalid fields")
+            fields={k:v[0] for k,v in form.items()}
+            if not secrets.compare_digest(fields["csrf"].encode(),token.encode()):
+                return self.send(403,"Forbidden")
+            if fields["action"] not in ("add","remove") or fields["confirm"]!="draft":
+                raise ValueError("Confirmation required")
+            action="exception_draft_"+fields["action"]
+            if fields["kind"] not in ("rule_ip","bypass_ip"):
+                raise ValueError("Invalid kind")
+            raw_sid=fields["sid"]
+            if fields["kind"]=="rule_ip":
+                if not raw_sid.isascii() or not raw_sid.isdigit() or len(raw_sid)>10 or not 1<=int(raw_sid)<=4294967295:
+                    raise ValueError("Invalid SID")
+                sid=int(raw_sid)
+            else:
+                if raw_sid:
+                    raise ValueError("Unexpected SID")
+                sid=None
+            import shutil
+            if shutil.disk_usage(ROOT).free<5*1024**3:
+                raise OSError("Storage limit")
+            snapshot=ROOT/"ips-runtime/source.rules"
+            if snapshot.is_symlink() or (snapshot.exists() and snapshot.stat().st_size>128*1024**2):
+                raise ValueError("Unsafe snapshot")
+            source=snapshot.read_text() if snapshot.is_file() else ""
+            policy=runpy.run_path("/opt/hacz-ips/ips-rule-policy.py")
+            path=ROOT/"status/ips-exceptions.json"
+            if fields["action"]=="add":
+                policy["add_saved_exception"](path,source,{"kind":fields["kind"],"ip":fields["ip"],"sid":sid,"reason":fields["reason"]})
+            else:
+                policy["remove_saved_exception"](path,source,fields["kind"],fields["ip"],sid)
+            code=204
+        except (ValueError,TypeError):
+            code=400
+        except OSError:
+            code=503
+        if not audit_ips(ROOT,identity["id"],action,code):
+            print("IPS exception draft audit unavailable",flush=True)
+        if code!=204:
+            return self.send(code,"Exception draft rejected")
+        self.send_response(303)
+        self.send_header("Location","../#ips-exceptions")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Length","0")
+        self.end_headers()
+
     def ips_post(self, approvals=False, preview=False):
         identity, token = self.ips_context()
         if not identity:
@@ -356,6 +422,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.send(403,"Forbidden")
+        if self.path == "/ips/exception-drafts":
+            return self.exception_draft_post()
         if self.path == "/ips/action":
             return self.ips_post()
         if self.path == "/ips/preview":
