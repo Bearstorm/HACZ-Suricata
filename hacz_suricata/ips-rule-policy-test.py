@@ -62,5 +62,22 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 module["load_reviewed_exceptions"](path,A)
 
+    def test_remove_preserves_stale_fingerprint(self):
+        import tempfile
+        module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+        a={"kind":"rule_ip","ip":"192.0.2.1","sid":1,"reason":"False positive"}
+        b={"kind":"bypass_ip","ip":"2001:db8::1","sid":None,"reason":"Trusted host"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"exceptions.json"
+            original=module["save_reviewed_exceptions"](path,A,[a,b])
+            changed=A.replace("rev:1","rev:2")
+            remaining=module["remove_saved_exception"](path,changed,"bypass_ip","2001:0db8::1",None)
+            self.assertEqual(len(remaining),1)
+            self.assertEqual(remaining[0]["state"],"changed")
+            self.assertEqual(remaining[0]["fingerprint"],original[0]["fingerprint"])
+            with self.assertRaises(ValueError):
+                module["remove_saved_exception"](path,changed,"bypass_ip","2001:db8::1",None)
+            self.assertEqual(module["load_reviewed_exceptions"](path,changed),remaining)
+
 if __name__=="__main__":
     unittest.main()
