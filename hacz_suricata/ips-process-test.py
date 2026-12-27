@@ -174,9 +174,11 @@ class ProcessTests(unittest.TestCase):
                 self.assertTrue(controller.acknowledge_recovery())
                 self.assertFalse(controller.recovery_required())
                 self.assertFalse(controller.acknowledge_recovery())
-                child.poll.return_value=None
+                replacement=Mock(poll=Mock(return_value=None))
+                spawn.return_value=replacement
                 controller.start(["test"],validated=True)
                 self.assertEqual(spawn.call_count,2)
+                self.assertFalse(controller.recovery_required())
 
     def test_running_engine_refuses_acknowledgement(self):
         self.controller.start([sys.executable,"-c","import time; time.sleep(60)"],validated=True)
