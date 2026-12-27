@@ -72,3 +72,21 @@ assert rows and all(e['verdict']=='blocked' for e in rows)
 assert 'Zablokované' in panel(db,verdict='blocked',signature_id=990001)
 print("Standalone IPS persistent history and HTML view verified",flush=True)
 PY
+
+python3 - "$tmp" <<'PY'
+import runpy,sys
+from pathlib import Path
+p=Path(sys.argv[1])
+service=runpy.run_path('/opt/hacz-ips/ips-history-service.py')
+state=p/'ips-history'
+for _ in range(100):
+    result=service['tick'](p,state,min_free=0)
+    assert result['state']=='ok',result
+    if result['events']==0:
+        break
+store=runpy.run_path('/opt/hacz-ips/ips-history-store.py')
+assert store['read'](state/'history.sqlite','blocked',signature_id=990001)
+web=runpy.run_path('/web-v013.py')
+assert 'Zablokované' in web['ips_history_view']('verdict=blocked&signature_id=990001',p)
+print('Packaged IPS history pipeline verified with real blocked traffic',flush=True)
+PY
