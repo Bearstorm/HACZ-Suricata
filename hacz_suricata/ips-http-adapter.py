@@ -78,13 +78,13 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
     except (OSError,subprocess.SubprocessError):
         return 503
 
-def scoped_seal(key, csrf, revision, rows):
+def scoped_seal(key, csrf, revision, rows, host=False):
     """Bind the exact reviewed exception records to the administrator and revision."""
-    payload=json.dumps(["ips-scoped-v1",csrf,revision,rows],sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()
+    payload=json.dumps(["ips-host-v1" if host else "ips-scoped-v1",csrf,revision,rows],sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()
     return hmac.new(key,payload,hashlib.sha256).hexdigest()
 
-def scoped_preview(control, *, source, saved, revision):
-    """Read-only preview of the complete scoped policy; bypass remains unavailable."""
+def scoped_preview(control, *, source, saved, revision, host=False):
+    """Review one exception class while retaining the other active class."""
     status=control.status()
     approvals=status.get("approved_rules")
     if (status["process"]["state"]!="running" or not status.get("controls_enabled")
@@ -97,19 +97,24 @@ def scoped_preview(control, *, source, saved, revision):
         raise ValueError("Unsafe snapshot")
     raw=source.read_text()
     rows=policy["load_reviewed_exceptions"](saved,raw)
-    scoped=[row for row in rows if row["kind"]=="rule_ip"]
-    if any(row["state"]!="unchanged" or approvals.get(row["sid"])!=row["fingerprint"] for row in scoped):
+    kind="bypass_ip" if host else "rule_ip"
+    active=status.get("active_exceptions")
+    if not isinstance(active,list):
+        raise RuntimeError("Unknown exception state")
+    scoped=[row for row in rows if row["kind"]==kind]
+    if not host and any(row["state"]!="unchanged" or approvals.get(row["sid"])!=row["fingerprint"] for row in scoped):
         raise ValueError("Scoped exception requires matching reviewed approval")
     desired=[{k:v for k,v in row.items() if k!="state"} for row in scoped]
+    desired.extend(row for row in active if row["kind"]!=kind)
     _,stale=policy["render_exception_policy"](raw,approvals,desired)
     if stale:
         raise RuntimeError("Rule snapshot changed")
-    return status.get("active_exceptions") or [],desired
+    return active,desired
 
-def scoped_confirm(control, *, source, saved, revision, csrf, seal, key):
+def scoped_confirm(control, *, source, saved, revision, csrf, seal, key, host=False):
     """Confirm only the exact preview; drafts edited since preview invalidate it."""
-    _,desired=scoped_preview(control,source=source,saved=saved,revision=revision)
-    if not isinstance(seal,str) or not secrets.compare_digest(seal.encode(),scoped_seal(key,csrf,revision,desired).encode()):
+    _,desired=scoped_preview(control,source=source,saved=saved,revision=revision,host=host)
+    if not isinstance(seal,str) or not secrets.compare_digest(seal.encode(),scoped_seal(key,csrf,revision,desired,host).encode()):
         raise PermissionError("Exception preview changed")
     status=control.status()
     if revision!=status.get("policy_revision"):

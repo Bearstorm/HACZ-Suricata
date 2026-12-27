@@ -314,6 +314,45 @@ def load_approval_draft(path, source):
         approvals[row[0]]=row[1]
     return saved_approval_status(source,approvals)
 
+def host_alerts(fields, options, hosts, sid, used):
+    """Split the two endpoint cases without duplicating alerts for host-to-host traffic."""
+    if fields[1] not in ("tcp","udp","icmp","icmpv6","ip"):
+        raise ValueError("Unsupported protocol for host exemption")
+    # Reject syntax we cannot safely duplicate (state writes, thresholds, gid,
+    # suppression, embedded separators, etc.). Suricata also validates the result.
+    parts=options.rstrip()[:-1].split(";")
+    if parts.pop().strip() or any("\\" in part or part.count('"') not in (0,2) for part in parts):
+        raise ValueError("Unsupported host rule syntax")
+    allowed={"msg","content","flow","nocase","depth","offset","distance","within",
+             "itype","icode","dsize","classtype","priority","rev","sid","reference","metadata"}
+    keys=[part.partition(":")[0].strip() for part in parts]
+    if set(keys)-allowed or keys.count("sid")!=1 or keys.count("msg")>1:
+        raise ValueError("Unsupported host rule option")
+    idx=keys.index("sid")
+    if not re.fullmatch(r"\s*sid\s*:\s*"+str(sid)+r"\s*",parts[idx]):
+        raise ValueError("Ambiguous SID")
+    if "msg" in keys:
+        m=keys.index("msg")
+        match=re.fullmatch(r'\s*msg\s*:\s*"([^"]*)"\s*',parts[m])
+        if not match:
+            raise ValueError("Unsupported message")
+        parts[m]='msg:"HACZ SID '+str(sid)+' - '+match[1]+'"'
+    else:
+        parts.append('msg:"HACZ SID '+str(sid)+'"')
+    include="["+",".join(sorted(hosts))+"]"
+    exclude="["+",".join("!"+ip for ip in sorted(hosts))+"]"
+    for direction,(src,dst) in enumerate(((include,"any"),(exclude,include))):
+        # Stable private SIDs. A collision with any feed or generated SID aborts.
+        import hashlib
+        digest=hashlib.sha256(f"hacz-host-v1:{sid}:{direction}".encode()).hexdigest()
+        generated=3000000000+int(digest[:8],16)%1000000000
+        if generated in used:
+            raise ValueError("Generated SID collision")
+        used.add(generated)
+        parts[idx]="sid:"+str(generated)
+        header=["alert",fields[1],src,fields[3],"->",dst,fields[6]]
+        yield " ".join(header)+" ("+";".join(parts)+";)"
+
 def render_exception_policy(source, approvals, saved):
     """Compile explicit reviewed exceptions for candidate validation.
     Scoped exceptions currently support only unambiguous any/any IP headers.
@@ -323,6 +362,10 @@ def render_exception_policy(source, approvals, saved):
     if any(row["kind"]=="rule_ip" and row["state"]!="unchanged" for row in rows):
         raise ValueError("Exception rule requires review")
     rendered,stale=render_reviewed(source,approvals)
+    hosts={row["ip"] for row in rows if row["kind"]=="bypass_ip"}
+    if hosts and (not approvals or stale):
+        raise ValueError("Current reviewed approvals required")
+    used={int(sid) for sid in SID.findall(rendered)} if hosts else set()
     scoped={}
     for row in rows:
         if row["kind"]=="rule_ip":
@@ -332,17 +375,18 @@ def render_exception_policy(source, approvals, saved):
     result=[]
     for line in rendered.splitlines():
         ids=SID.findall(line)
-        if not re.match(r"^drop\s+",line) or len(ids)!=1 or int(ids[0]) not in scoped:
+        if not re.match(r"^drop\s+",line) or len(ids)!=1 or (not hosts and int(ids[0]) not in scoped):
             result.append(line)
             continue
         header,sep,options=line.partition("(")
         fields=header.split()
         if not sep or len(fields)!=7 or fields[2]!="any" or fields[5]!="any" or fields[4]!="->":
             raise ValueError("Scoped exception requires a supported directional any/any header")
-        excluded="["+",".join("!"+ip for ip in sorted(scoped[int(ids[0])]))+"]"
+        sid=int(ids[0])
+        if hosts:
+            result.extend(host_alerts(fields,options,hosts,sid,used))
+        excluded="["+",".join("!"+ip for ip in sorted(hosts | scoped.get(sid,set())))+"]"
         fields[2]=excluded
         fields[5]=excluded
         result.append(" ".join(fields)+" ("+options)
-    if any(row["kind"]=="bypass_ip" for row in rows):
-        raise ValueError("Full host bypass requires separate engine validation")
     return "\n".join(result)+"\n",stale

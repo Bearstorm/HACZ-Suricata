@@ -221,14 +221,14 @@ class HandlerTests(unittest.TestCase):
             save=policy["save_reviewed_exceptions"]
             save(saved,rule,[entry])
             self.assertIn("./ips/scoped-preview",h.ips_controls())
-            def review():
-                h.path="/ips/scoped-preview"
+            def review(kind="scoped"):
+                h.path="/ips/"+kind+"-preview"
                 form=dict(csrf=h.ips_context()[1],revision=control.status()["policy_revision"])
                 self.submit(urlencode(form).encode())
                 code,page=h.send.call_args.args
                 self.assertEqual(code,200)
                 self.assertIn("&lt;test&gt;",page)
-                h.path="/ips/scoped-confirm"
+                h.path="/ips/"+kind+"-confirm"
                 return dict(form,seal=re.search('name="seal" value="([^"]+)"',page)[1])
             def reject(form,status):
                 h.send.reset_mock()
@@ -255,6 +255,26 @@ class HandlerTests(unittest.TestCase):
             self.assertEqual(scoped.call_count,1)
             self.submit(urlencode(dict(clear,confirm="apply-scoped")).encode())
             scoped.assert_called_with(approvals,exceptions=[])
+            host=dict(kind="bypass_ip",ip="192.0.2.30",sid=None,reason="<test>")
+            save(saved,rule,[host,entry])
+            new=review("host")
+            reject(dict(new,confirm="apply-scoped"),400)
+            h.path="/ips/scoped-confirm"
+            reject(dict(new,confirm="apply-scoped"),403)
+            h.path="/ips/host-confirm"
+            hostform=dict(new,confirm="apply-host")
+            save(saved,rule,[dict(host,reason="changed")])
+            reject(hostform,403)
+            save(saved,rule,[host,entry])
+            self.submit(urlencode(hostform).encode())
+            active=dict(host,fingerprint=None)
+            scoped.assert_called_with(approvals,exceptions=[active])
+            reject(hostform,409)
+            self.assertIn("192.0.2.30",h.ips_controls())
+            with self.assertRaises(ValueError):
+                control.apply_approvals({},expected_revision=control.status()["policy_revision"])
+            save(saved,rule,[])
+            self.submit(urlencode(dict(review("host"),confirm="apply-host")).encode())
             self.assertEqual(control.status()["active_exceptions"],[])
 
     def test_default_disabled(self):

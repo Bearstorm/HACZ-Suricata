@@ -72,7 +72,7 @@ def measure(root, case, direction, phase, pair):
             if (e.get("src_port"),e.get("dest_port")) != (sender.getsockname()[1],receiver.getsockname()[1]):
                 continue
             a = e.get("alert",{})
-            if a.get("signature_id") in (990010,990012):
+            if a.get("signature_id") in (990010,990012) or a.get("signature","").startswith("HACZ SID 990010 "):
                 actions.add((a["signature_id"],a.get("action"),e.get("verdict",{}).get("action")))
     print("PROBE",case,direction,phase,"delivered",delivered,"EVE",sorted(actions),flush=True)
     return delivered,actions
@@ -81,6 +81,12 @@ def main(root):
     assert Path("/run/netns/haczips").exists() and root.resolve().parent==Path("/tmp")
     rules = root/"test.rules"
     previous = rules.read_text()
+    compiler=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+    hosts=[dict(kind="bypass_ip",ip=ip,sid=None,reason="lab",fingerprint=None)
+           for ip in (HOST,"2001:db8::1")]
+    CASES["compiled"],stale=compiler["render_exception_policy"](
+        BASE,{990010:compiler["fingerprint"](BASE)},hosts)
+    assert not stale
     reload_rules = runpy.run_path(str(Path(__file__).with_name("ips-emergency.py")))["reload"]
     def load(content):
         candidate = root/"experiment.rules"
@@ -101,17 +107,23 @@ def main(root):
                 measure(root,case,"src","previously-blocked",prior)
                 during = []
                 for i,direction in enumerate(("src","dst")):
-                    measure(root,case,direction,"established",before[i])
+                    ok,alerts=measure(root,case,direction,"established",before[i])
+                    if case=="compiled":
+                        assert ok and len(alerts)==1 and next(iter(alerts))[1]=="allowed"
                     fresh = connect(HOST,bool(i),stack)
                     during.append(fresh)
                     ok,alerts = measure(root,case,direction,"new",fresh)
+                    if case=="compiled":
+                        assert ok and len(alerts)==1 and next(iter(alerts))[1]=="allowed"
                     if case=="detect":
                         assert ok and any(a[:2]==(990010,"allowed") for a in alerts)
                 ok,alerts = measure(root,case,"other","control",connect(OTHER,False,stack))
                 assert not ok and any(a[1]=="blocked" for a in alerts)
                 load(BASE)
                 for i,direction in enumerate(("src","dst")):
-                    measure(root,case,direction,"revoked-existing",during[i])
+                    ok,alerts=measure(root,case,direction,"revoked-existing",during[i])
+                    if case=="compiled":
+                        assert not ok and any(a[1]=="blocked" for a in alerts)
                     ok,alerts = measure(root,case,direction,"revoked-new",connect(HOST,bool(i),stack))
                     assert not ok and any(a[1]=="blocked" for a in alerts)
     finally:

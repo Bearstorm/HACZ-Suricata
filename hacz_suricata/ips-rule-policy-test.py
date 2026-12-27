@@ -131,6 +131,26 @@ class PolicyTests(unittest.TestCase):
             module["save_approval_draft"](path,A,{})
             self.assertEqual(module["load_approval_draft"](path,A),[])
 
+    def test_host_compilation(self):
+        module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
+        host=dict(kind="bypass_ip",ip="2001:db8::1",reason="review",sid=None)
+        scoped=dict(kind="rule_ip",ip="192.0.2.1",reason="review",sid=1)
+        saved=module["exception_catalog"](A,[host,scoped])
+        compile=module["render_exception_policy"]
+        approvals={1:module["fingerprint"](A)}
+        result,stale=compile(A,approvals,saved)
+        self.assertFalse(stale)
+        self.assertEqual(result.count("alert udp"),2)
+        self.assertEqual(result.count("HACZ SID 1"),2)
+        self.assertIn("drop udp [!192.0.2.1,!2001:db8::1]",result)
+        self.assertNotIn("pass ",result)
+        generated=module["SID"].findall(result)[0]
+        with self.assertRaises(ValueError):
+            compile(A+"\n"+B.replace("sid:2","sid:"+generated),approvals,saved)
+        for rule in (B.replace("tcp any","tcp $HOME_NET"),B.replace("sid:","flowbits:set,x; sid:")):
+            with self.assertRaises(ValueError):
+                compile(A+"\n"+rule,{**approvals,2:module["fingerprint"](rule)},saved)
+
     def test_scoped_tab_and_missing_approval(self):
         module=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))
         rule=A.replace("alert ","alert\t")

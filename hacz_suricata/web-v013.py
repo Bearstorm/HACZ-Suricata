@@ -326,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length","0")
         self.end_headers()
 
-    def ips_post(self, approvals=False, preview=False, scoped=False):
+    def ips_post(self, approvals=False, preview=False, scoped=False, host=False):
         identity, token = self.ips_context()
         if not identity:
             return self.send(403,"Forbidden")
@@ -359,14 +359,20 @@ class Handler(BaseHTTPRequestHandler):
                 revision=fields["revision"][0]
                 if len(revision)!=32 or any(c not in "0123456789abcdef" for c in revision):
                     raise ValueError()
-                args=dict(source=ROOT/"ips-runtime/source.rules",saved=ROOT/"status/ips-exceptions.json",revision=revision)
+                args=dict(source=ROOT/"ips-runtime/source.rules",saved=ROOT/"status/ips-exceptions.json",revision=revision,host=host)
                 if preview:
                     current,desired=adapter["scoped_preview"](self.ips_control,**args)
-                    seal=adapter["scoped_seal"](self.ips_preview_key,token,revision,desired)
+                    seal=adapter["scoped_seal"](self.ips_preview_key,token,revision,desired,host)
                     panel=runpy.run_path("/opt/hacz-ips/ips-controls-panel.py")
-                    content=panel["render_scoped_preview"](current,desired,token,revision,seal)
+                    if host:
+                        status=self.ips_control.status()
+                        if status["policy_revision"]!=revision:
+                            raise RuntimeError()
+                        content=panel["render_host_preview"](current,desired,token,revision,seal,status["approved_rules"])
+                    else:
+                        content=panel["render_scoped_preview"](current,desired,token,revision,seal)
                     return self.send(200,"<!doctype html><meta charset=utf-8>"+content)
-                if fields["confirm"]!=["apply-scoped"]:
+                if fields["confirm"]!=["apply-host" if host else "apply-scoped"]:
                     raise ValueError()
                 adapter["scoped_confirm"](self.ips_control,**args,csrf=token,seal=fields["seal"][0],key=self.ips_preview_key)
                 code=204
@@ -380,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
                 code=503
             if preview:
                 return self.send(code,"Náhľad nie je dostupný. Skontrolujte schválenia SID a obnovte stránku.")
-            return self.ips_result(identity,"apply_scoped",code,before,"../#ips-exceptions")
+            return self.ips_result(identity,"apply_host" if host else "apply_scoped",code,before,"../#ips-exceptions")
         if preview:
             try:
                 current,desired,revision=adapter["preview"](self.ips_control,peer=self.client_address[0],
@@ -469,6 +475,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.send(403,"Forbidden")
+        if self.path in ("/ips/host-preview","/ips/host-confirm"):
+            return self.ips_post(scoped=True,host=True,preview=self.path=="/ips/host-preview")
         if self.path in ("/ips/scoped-preview","/ips/scoped-confirm"):
             return self.ips_post(scoped=True,preview=self.path=="/ips/scoped-preview")
         if self.path == "/ips/exception-drafts":

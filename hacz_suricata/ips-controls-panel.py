@@ -79,12 +79,12 @@ def render_preview(current, desired, csrf, revision, seal):
 def render_exception_drafts(rows):
     """Read-only draft table; never implies that exceptions are active."""
     e=lambda value:html.escape(str(value),quote=True)
-    labels={"rule_ip":"IP + SID","bypass_ip":"Úplný bypass IP"}
+    labels={"rule_ip":"IP + SID","bypass_ip":"Úplná výnimka IP z blokovania"}
     states={"unchanged":"Pravidlo nezmenené","changed":"Pravidlo zmenené – kontrola nutná",
             "missing":"Pravidlo chýba","requires_explicit_review":"Vyžaduje samostatné potvrdenie"}
     out=['<h3>Výnimky / Exceptions</h3>',
          '<p>Pripravené výnimky – nie sú aplikované do bežiacej Suricaty.</p>',
-         '<p>Úplný bypass môže vyradiť bezpečnostnú kontrolu komunikácie hostiteľa.</p>']
+         '<p>Výnimka IP vypína blokovanie v oboch smeroch. Detekcia zostáva aktívna.</p>']
     if not rows:
         return "".join(out)+ '<p>Žiadne uložené výnimky.</p>'
     out.append('<table><thead><tr><th>Typ</th><th>IP</th><th>SID</th><th>Dôvod</th><th>Kontrola</th></tr></thead><tbody>')
@@ -103,7 +103,7 @@ def render_exception_forms(rows, csrf):
          '<form method="post" action="./ips/exception-drafts">',
          '<input type="hidden" name="csrf" value="'+e(csrf)+'">',
          '<input type="hidden" name="action" value="add">',
-         '<label>Typ výnimky <select name="kind"><option value="rule_ip">IP + SID</option><option value="bypass_ip">Úplný bypass IP</option></select></label>',
+         '<label>Typ výnimky <select name="kind"><option value="rule_ip">IP + SID</option><option value="bypass_ip">Úplná výnimka IP z blokovania</option></select></label>',
          '<label>IP adresa <input name="ip" required maxlength="45"></label>',
          '<label>SID (pri bypasse ponechaj prázdne) <input name="sid" inputmode="numeric" maxlength="10"></label>',
          '<label>Dôvod <input name="reason" required maxlength="256"></label>',
@@ -139,7 +139,13 @@ def render_saved_approvals(rows, active=None, csrf=None, revision=None):
             out.append("<button>Skontrolovať obnovenie schválení</button></form>")
     return "".join(out)
 
+def host_list(rows):
+    items="".join("<li>"+html.escape(r["ip"])+" — "+html.escape(r["reason"])+"</li>"
+                  for r in rows if r["kind"]=="bypass_ip")
+    return "<ul>"+items+"</ul>" if items else "<p>Žiadne / None</p>"
+
 def scoped_list(rows):
+    rows=[r for r in rows if r["kind"]=="rule_ip"]
     if not rows:
         return "<p>Žiadne výnimky IP + SID</p>"
     return "<ul>"+"".join(
@@ -152,19 +158,39 @@ def render_scoped(status, csrf):
     if active is None:
         return "<p>Aktívne výnimky IP + SID nie sú dostupné.</p>"
     out="<h3>Aktívne výnimky IP + SID</h3>"+scoped_list(active)
+    out+="<h3>Aktívne úplné výnimky IP / Active host exemptions</h3>"+host_list(active)
     if (status.get("controls_enabled") is True and not status.get("recovery_required")
             and status["process"]["state"]=="running" and isinstance(status.get("approved_rules"),dict)):
         out+=('<form method="post" action="./ips/scoped-preview">'
               '<input type="hidden" name="csrf" value="'+html.escape(csrf)+'">'
               '<input type="hidden" name="revision" value="'+html.escape(status["policy_revision"])+'">'
               '<button>Skontrolovať zmeny výnimiek IP + SID</button></form>')
+        if status["approved_rules"]:
+            out+=('<form method="post" action="./ips/host-preview">'
+                  '<input type="hidden" name="csrf" value="'+html.escape(csrf)+'">'
+                  '<input type="hidden" name="revision" value="'+html.escape(status["policy_revision"])+'">'
+                  '<button>Skontrolovať úplné výnimky IP / Review host exemptions</button></form>')
     return out
 
+def render_host_preview(current, desired, csrf, revision, seal, approvals):
+    out=('<h2>Úplná výnimka IP z blokovania / Full IP blocking exemption</h2>'
+         '<strong>Vypne blokovanie pre všetky uvedené SID v oboch smeroch. Detekcia zostane aktívna. '
+         'Disables blocking for all listed SIDs in both directions. Detection remains active.</strong>'
+         '<p>Už blokované spojenie môže vyžadovať nové pripojenie. Previously blocked flows may need reconnection.</p>'
+         '<h3>Teraz / Current</h3>'+host_list(current)+'<h3>Po potvrdení / Proposed</h3>'+host_list(desired)
+         +'<p>SID '+", ".join(str(int(sid)) for sid in sorted(approvals))+'</p>')
+    if host_list(current)!=host_list(desired):
+        out+='<form method="post" action="./host-confirm">'
+        for name,value in (("csrf",csrf),("revision",revision),("seal",seal)):
+            out+='<input type="hidden" name="'+name+'" value="'+html.escape(value)+'">'
+        out+='<label><input required type="checkbox" name="confirm" value="apply-host"> Nahradiť všetky úplné výnimky IP / Replace all host exemptions</label><button>Potvrdiť / Confirm</button></form>'
+    return out+'<a href="../#ips-exceptions">Späť / Cancel</a>'
+
 def render_scoped_preview(current, desired, csrf, revision, seal):
-    out=('<h2>Náhľad výnimiek IP + SID</h2><p>Bypass IP zostáva neaktívny.</p>'
+    out=('<h2>Náhľad výnimiek IP + SID</h2><p>Úplné výnimky IP sa nemenia.</p>'
          '<h3>Teraz</h3>'+scoped_list(current)+'<h3>Po potvrdení</h3>'+scoped_list(desired))
-    if current!=desired:
-        label="Nahradiť všetky aktívne výnimky IP + SID" if desired else "Odstrániť všetky aktívne výnimky IP + SID"
+    if scoped_list(current)!=scoped_list(desired):
+        label="Nahradiť všetky aktívne výnimky IP + SID" if any(r["kind"]=="rule_ip" for r in desired) else "Odstrániť všetky aktívne výnimky IP + SID"
         out+='<form method="post" action="./scoped-confirm">'
         for name,value in (("csrf",csrf),("revision",revision),("seal",seal)):
             out+='<input type="hidden" name="'+name+'" value="'+html.escape(value)+'">'

@@ -71,8 +71,18 @@ class Control:
             desired=self._exceptions if exceptions is None else exceptions
             if exceptions is not None and (expected_revision is None or not self._policy_known):
                 raise RuntimeError("Explicit current revision required for exceptions")
-            if not isinstance(desired,list) or any(not isinstance(row,dict) or row.get("kind")!="rule_ip" or row.get("sid") not in approvals or row.get("fingerprint")!=approvals.get(row.get("sid")) for row in desired):
-                raise ValueError("Scoped exceptions require matching approved rules")
+            if not isinstance(desired,list) or any(not isinstance(row,dict) for row in desired):
+                raise ValueError("Invalid exception list")
+            if any(row.get("kind")=="bypass_ip" for row in desired):
+                if not approvals or approvals!=self._approved or expected_revision is None:
+                    raise ValueError("Remove host exemptions before changing approvals")
+            for row in desired:
+                if row.get("kind")=="bypass_ip":
+                    if row.get("fingerprint") is not None:
+                        raise ValueError("Unexpected host fingerprint")
+                elif (type(row.get("sid")) is not int or row["sid"] not in approvals
+                      or row.get("fingerprint")!=approvals[row["sid"]]):
+                    raise ValueError("Scoped exceptions require matching approved rules")
             # Reject malformed or duplicate scoped records before changing revision.
             if desired:
                 import runpy
