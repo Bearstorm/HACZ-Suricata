@@ -100,13 +100,28 @@ class Runtime:
         if self.process.status()["state"]!="running":
             raise RuntimeError("No owned engine")
         apply=runpy.run_path(str(HERE/"ips-emergency.py"))["apply_reviewed"]
-        return apply(self.snapshot,approvals,self.config,self.rules,self.socket)
+        policy=runpy.run_path(str(HERE/"ips-rule-policy.py"))
+        # Save only the exact policy that was successfully loaded. Saved reviews
+        # are informational until an administrator explicitly reapplies them.
+        stale=apply(self.snapshot,approvals,self.config,self.rules,self.socket)
+        try:
+            policy["save_approval_draft"](self.directory.parent/"status/ips-approvals.json",
+                self.snapshot.read_text(),{sid:fp for sid,fp in approvals.items() if sid not in stale})
+        except (OSError,ValueError):
+            print("IPS: active policy loaded, but saved approvals unavailable",flush=True)
+        return stale
 
     def deactivate(self):
         if self.process.status()["state"]!="running":
             raise RuntimeError("No owned engine")
         emergency=runpy.run_path(str(HERE/"ips-emergency.py"))["deactivate"]
-        return emergency(self.snapshot,self.config,self.rules,self.socket)
+        result=emergency(self.snapshot,self.config,self.rules,self.socket)
+        # Emergency deactivation remains available even under disk pressure.
+        try:
+            (self.directory.parent/"status/ips-approvals.json").unlink(missing_ok=True)
+        except OSError:
+            print("IPS: blocking deactivated, but saved approvals could not be cleared",flush=True)
+        return result
 
 def addon_control(root=Path("/data"), *, enabled=False, reader=None):
     """Use the same persistent ownership lock as passive IDS.
