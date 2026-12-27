@@ -2,6 +2,9 @@
 from urllib.parse import parse_qs
 import runpy
 import secrets
+import hashlib
+import hmac
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -28,7 +31,7 @@ def handle(control, *, method, peer, headers, body, expected_csrf, trusted_super
     except (OSError,subprocess.SubprocessError):
         return 503
 
-def handle_approvals(control, *, method, peer, headers, body, expected_csrf, trusted_supervisor=False, require_revision=False):
+def handle_approvals(control, *, method, peer, headers, body, expected_csrf, trusted_supervisor=False, require_revision=False, require_seal=False):
     """Apply a complete reviewed policy via an authenticated, bounded request."""
     if method!="POST":
         return 405
@@ -41,8 +44,8 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
     if not isinstance(body,bytes) or not 0<len(body)<=16384:
         return 400
     try:
-        fields=parse_qs(body.decode("utf-8"),strict_parsing=True,keep_blank_values=True,max_num_fields=131,errors="strict")
-        if set(fields)-{"csrf","confirm","rule","revision"} or len(fields.get("csrf",[]))!=1 or fields.get("confirm")!=["apply"]:
+        fields=parse_qs(body.decode("utf-8"),strict_parsing=True,keep_blank_values=True,max_num_fields=132,errors="strict")
+        if set(fields)-{"csrf","confirm","rule","revision","seal"} or len(fields.get("csrf",[]))!=1 or fields.get("confirm")!=["apply"]:
             return 400
         if not isinstance(expected_csrf,str) or not expected_csrf or not secrets.compare_digest(fields["csrf"][0].encode(),expected_csrf.encode()):
             return 403
@@ -52,10 +55,16 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
             if not match or int(match[1])>4294967295 or int(match[1]) in approvals:
                 return 400
             approvals[int(match[1])]=match[2]
+        if len(approvals)>128:
+            return 400
         revision=fields.get("revision",[])
         if require_revision or revision:
             if len(revision)!=1 or not re.fullmatch(r"[a-f0-9]{32}",revision[0]):
                 return 400
+            if require_seal:
+                seal=fields.get("seal",[])
+                if len(seal)!=1 or not secrets.compare_digest(seal[0].encode(),policy_seal(expected_csrf,revision[0],approvals).encode()):
+                    return 403
             control.apply_approvals(approvals,expected_revision=revision[0])
         else:
             control.apply_approvals(approvals)
@@ -68,3 +77,54 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
         return 409
     except (OSError,subprocess.SubprocessError):
         return 503
+
+def policy_seal(csrf, revision, approvals):
+    payload=json.dumps(["ips-preview-v1",revision,sorted(approvals.items())],separators=(",",":")).encode()
+    return hmac.new(csrf.encode(),payload,hashlib.sha256).hexdigest()
+
+def preview(control, *, peer, headers, body, expected_csrf, trusted_supervisor, source):
+    """Validate a batch against the exact running snapshot; never reload rules."""
+    principal=runpy.run_path(str(Path(__file__).with_name("ips-ingress-auth.py")))["principal"]
+    identity=principal(peer,headers,trusted_supervisor=trusted_supervisor)
+    if not identity or identity.get("admin") is not True:
+        raise PermissionError("Administrator required")
+    if len(headers.get_all("Content-Type",[]))!=1 or headers.get_content_type()!="application/x-www-form-urlencoded":
+        raise ValueError("Invalid media")
+    if not isinstance(body,bytes) or not 0<len(body)<=16384:
+        raise ValueError("Invalid body")
+    fields=parse_qs(body.decode("utf-8"),strict_parsing=True,keep_blank_values=True,max_num_fields=52,errors="strict")
+    if set(fields)!={"csrf","revision","change"} or len(fields["csrf"])!=1 or len(fields["revision"])!=1:
+        raise ValueError("Invalid fields")
+    if not expected_csrf or not secrets.compare_digest(fields["csrf"][0].encode(),expected_csrf.encode()):
+        raise PermissionError("Invalid token")
+    status=control.status()
+    revision=fields["revision"][0]
+    current=status.get("approved_rules")
+    if status["process"]["state"]!="running" or status.get("recovery_required") or not status.get("controls_enabled") or not isinstance(current,dict) or revision!=status.get("policy_revision"):
+        raise RuntimeError("Policy changed or unavailable")
+    changes={}
+    for value in fields["change"]:
+        match=re.fullmatch(r"(add|remove):([1-9][0-9]{0,9}):([a-f0-9]{64})",value)
+        if not match or int(match[2])>4294967295 or int(match[2]) in changes:
+            raise ValueError("Invalid change")
+        changes[int(match[2])]=(match[1],match[3])
+    desired=dict(current)
+    for sid,(action,fp) in changes.items():
+        if action=="remove":
+            if current.get(sid)!=fp:
+                raise RuntimeError("Rule changed")
+            desired.pop(sid)
+        else:
+            if sid in current:
+                raise RuntimeError("Rule already approved")
+            desired[sid]=fp
+    if len(desired)>128:
+        raise ValueError("Maximum 128 approvals")
+    source=Path(source)
+    if source.stat().st_size>128*1024**2:
+        raise ValueError("Snapshot too large")
+    policy=runpy.run_path(str(Path(__file__).with_name("ips-rule-policy.py")))["render_reviewed"]
+    _,stale=policy(source.read_text(),desired)
+    if stale:
+        raise RuntimeError("Rule snapshot changed")
+    return current,desired,revision
