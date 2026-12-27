@@ -13,7 +13,7 @@ def reload(socket):
     if json.loads(response).get("return")!="OK":
         raise RuntimeError("Reload not confirmed")
 
-def apply_reviewed(source, approvals, config, candidate, socket, reloader=None):
+def apply_reviewed(source, approvals, config, candidate, socket, reloader=None, *, exceptions=None):
     candidate=Path(candidate)
     reloader=reloader or reload
     with candidate.with_name(candidate.name+".lock").open("a") as lock:
@@ -21,7 +21,7 @@ def apply_reviewed(source, approvals, config, candidate, socket, reloader=None):
         if not candidate.is_file():
             raise ValueError("Existing active rule file required")
         previous=candidate.read_bytes()
-        _, stale = stage(source, approvals, config, candidate)
+        _, stale = stage(source, approvals, config, candidate, **({"exceptions":exceptions} if exceptions is not None else {}))
         try:
             reloader(socket)
         except Exception as error:
