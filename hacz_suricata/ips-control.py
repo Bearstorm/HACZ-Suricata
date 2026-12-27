@@ -3,12 +3,14 @@ import threading
 import secrets
 
 class Control:
-    def __init__(self, controller, *, enabled=False, launch=None, deactivate=None, approve=None, storage_ok=None, readiness=None):
+    def __init__(self, controller, *, enabled=False, launch=None, deactivate=None, approve=None, approve_exceptions=None, storage_ok=None, readiness=None):
         self._controller=controller
         self._enabled=enabled is True
         self._launch=launch
         self._deactivate=deactivate
         self._approve=approve
+        self._approve_exceptions=approve_exceptions
+        self._exceptions=[]
         self._storage_ok=storage_ok
         self._storage_fault=False
         self._readiness=readiness
@@ -32,6 +34,7 @@ class Control:
                     "policy_state":("blocking" if self._approved else "detection") if running and self._policy_known else ("unknown" if running else "stopped"),
                     "policy_revision":self._revision,
                     "approved_rules":dict(self._approved) if running and self._policy_known else None,
+                    "active_exceptions":[dict(row) for row in self._exceptions] if running and self._policy_known else None,
                     "readiness_reason":ready.get("reason","unknown"),
                     "storage_pressure":self._storage_fault,
                     "policy_known":running and self._policy_known,
@@ -54,7 +57,7 @@ class Control:
             self._storage_fault=not healthy
             return healthy
 
-    def apply_approvals(self, approvals, *, expected_revision=None):
+    def apply_approvals(self, approvals, *, expected_revision=None, exceptions=None):
         """Trusted caller only; serialized with all other engine actions."""
         with self._lock:
             if not self._enabled or self._approve is None:
@@ -65,13 +68,22 @@ class Control:
                 raise RuntimeError("Policy changed; reload and review again")
             if not self.storage_check():
                 raise RuntimeError("Storage prerequisite failed")
+            desired=self._exceptions if exceptions is None else exceptions
+            if exceptions is not None and (expected_revision is None or not self._policy_known):
+                raise RuntimeError("Explicit current revision required for exceptions")
+            if not isinstance(desired,list) or any(not isinstance(row,dict) or row.get("kind")!="rule_ip" or row.get("sid") not in approvals or row.get("fingerprint")!=approvals.get(row.get("sid")) for row in desired):
+                raise ValueError("Scoped exceptions require matching approved rules")
+            desired=[dict(row) for row in desired]
+            if (desired or exceptions is not None) and self._approve_exceptions is None:
+                raise PermissionError("Exception changes disabled")
             self._revision=secrets.token_hex(16)
             try:
-                stale=self._approve(approvals)
+                stale=self._approve_exceptions(approvals,exceptions=desired) if desired or exceptions is not None else self._approve(approvals)
             except Exception:
                 self._policy_known=False
                 raise
             self._approved={sid:fp for sid,fp in approvals.items() if sid not in (stale or [])}
+            self._exceptions=desired
             self._policy_known=True
             return stale
 
@@ -97,6 +109,7 @@ class Control:
                 self._policy_known=False
                 self._launch()
                 self._approved={}
+                self._exceptions=[]
                 self._policy_known=True
             elif action=="stop":
                 if state!="running":
@@ -114,6 +127,7 @@ class Control:
                     self._policy_known=False
                     raise
                 self._approved={}
+                self._exceptions=[]
                 self._policy_known=True
             else:
                 if state=="running":
