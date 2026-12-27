@@ -52,23 +52,24 @@ class Runtime:
         import yaml
         build=runpy.run_path(str(HERE/"ips-full-config.py"))["build"]
         policy=runpy.run_path(str(HERE/"ips-rule-policy.py"))["render_reviewed"]
-        self.directory.mkdir(mode=0o700,parents=True,exist_ok=True)
-        source=self.source.read_text()
-        if not source.strip():
-            raise ValueError("Empty rules")
-        # Initial policy is alert-only; exact reviewed approvals are a later step.
-        rules,_=policy(source,{})
-        self.snapshot.write_text(source)
-        self.config.write_text(build(yaml.safe_load(self.base.read_text()),opts["inline_a"],opts["inline_b"],self.directory.resolve(),self.rules.name))
-        self.rules.write_text(rules)
-        if self.socket.exists():
-            if not self.socket.is_socket():
-                raise RuntimeError("Unsafe command socket")
-            self.socket.unlink()
-        ready,reason=check(self.options(),self.reader())
-        if not ready or self.options()!=opts:
-            raise RuntimeError("Configuration changed before launch")
-        self.process.start_candidate(self.config,self.rules,self.directory,runner=self.runner)
+        def prepare_candidate():
+            self.directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+            source=self.source.read_text()
+            if not source.strip():
+                raise ValueError("Empty rules")
+            # Initial policy is alert-only; exact reviewed approvals are a later step.
+            rules,_=policy(source,{})
+            self.snapshot.write_text(source)
+            self.config.write_text(build(yaml.safe_load(self.base.read_text()),opts["inline_a"],opts["inline_b"],self.directory.resolve(),self.rules.name))
+            self.rules.write_text(rules)
+            if self.socket.exists():
+                if not self.socket.is_socket():
+                    raise RuntimeError("Unsafe command socket")
+                self.socket.unlink()
+            ready,reason=check(self.options(),self.reader())
+            if not ready or self.options()!=opts:
+                raise RuntimeError("Configuration changed before launch")
+        self.process.start_candidate(self.config,self.rules,self.directory,runner=self.runner,build_candidate=prepare_candidate)
         try:
             self.wait(self.process.status,self.socket)
         except Exception:
