@@ -333,6 +333,28 @@ class HandlerTests(unittest.TestCase):
         h.send.assert_called_once_with(403,"Forbidden")
         self.engine.stop.assert_not_called()
 
+    def test_all_ips_posts_require_admin(self):
+        h=self.handler
+        h.headers.replace_header("X-Remote-User-Groups","system-users")
+        before=self.control.status()
+        for endpoint in ("host-preview","host-confirm","scoped-preview","scoped-confirm",
+                         "exception-drafts","action","preview","approvals"):
+            with self.subTest(endpoint=endpoint):
+                h.path="/ips/"+endpoint
+                h.send.reset_mock()
+                self.submit(b"action=stop&confirm=stop")
+                h.send.assert_called_once_with(403,"Forbidden")
+        self.assertEqual(self.control.status(),before)
+        self.engine.stop.assert_not_called()
+
+    def test_settings_token_cannot_stop_ips(self):
+        h=self.handler
+        _,settings_token=h.admin_context("settings")
+        self.assertNotEqual(settings_token,h.ips_context()[1])
+        self.submit(("action=stop&confirm=stop&csrf="+settings_token).encode())
+        h.send.assert_called_once_with(403,"IPS action rejected")
+        self.engine.stop.assert_not_called()
+
     def test_transfer_encoding_denied(self):
         h=self.handler
         h.headers["Transfer-Encoding"]="chunked"

@@ -1,5 +1,6 @@
 """Local HA ingress dashboard. No direct external port or capture control."""
 import html
+import hmac
 import http.client
 import socket
 import subprocess
@@ -22,7 +23,9 @@ BRAND_FILES = {
 }
 preflight = runpy.run_path(str(HERE / "live-preflight-v013.py"))
 Selection = runpy.run_path(str(HERE / "interface-selection-v013.py"))["Selection"]
-TOKEN = secrets.token_urlsafe(32)
+CSRF_KEY = secrets.token_bytes(32)
+AUTH_MODULE = Path("/opt/hacze_scutelis/ips/ips-ingress-auth.py") if HERE == Path("/") else HERE / "ips-ingress-auth.py"
+principal = runpy.run_path(str(AUTH_MODULE))["principal"]
 feeds = runpy.run_path(str(HERE / "feed-settings-v013.py"))
 validate_feeds = runpy.run_path(str(HERE / "rule-sources-v013.py"))["options"]
 resolve_language = runpy.run_path(str(HERE / "language-v013.py"))["resolve"]
@@ -210,7 +213,7 @@ def ips_history_view(query="", root=None):
     except (OSError,ValueError,TypeError):
         return "<p>IPS history unavailable / História IPS nedostupná</p>"
 
-def page(accept_language="",history_query="",controls_html=""):
+def page(accept_language="",history_query="",controls_html="", *, settings_token=""):
     opts, sel = settings(accept_language)
     sk = opts["language"] == "sk"
     theme = Selection(ROOT / "status/theme", "auto").read()
@@ -266,6 +269,13 @@ def page(accept_language="",history_query="",controls_html=""):
         history_html = '<p>'+t("No recorded alerts","Žiadne zaznamenané incidenty")+'</p>'
     else:
         history_html = '<div style="overflow-x:auto"><table><thead><tr>'+''.join('<th>'+e(v)+'</th>' for v in headings)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+e(v)+'</td>' for v in row)+'</tr>' for row in history)+'</tbody></table></div>'
+    settings_html = ""
+    if settings_token:
+        settings_html = ('<section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
+            '<input type="hidden" name="token" value="'+e(settings_token)+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
+            '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
+            '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
+            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section>')
     logo_lang = "sk" if sk else "en"
     logo_alt = t("HACZE SCUTELIS — Intelligent Network Defense — Your Network. Your Shield.",
                  "HACZE SCUTELIS — Inteligentná ochrana siete — Tvoja sieť. Tvoj štít.")
@@ -274,27 +284,28 @@ def page(accept_language="",history_query="",controls_html=""):
             '<title>HACZE SCUTELIS</title><link rel="icon" href="./favicon.ico" type="image/x-icon"><style>:root{color-scheme:light;--bg:#f4f6f8;--panel:#fff;--fg:#243447;--line:#cbd5e1;--input:#fff}html[data-theme=dark]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}@media(prefers-color-scheme:dark){html[data-theme=auto]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}}body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:var(--fg);background:var(--bg)}section{background:var(--panel);padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}td{overflow-wrap:anywhere}.brand h1{margin:0 auto 16px;max-width:560px}.brand img{display:block;width:100%;height:auto}</style>'
             f'<header class="brand"><h1><picture><source type="image/svg+xml" srcset="./logo-{logo_lang}.svg">'
             f'<img src="./logo-{logo_lang}.png" width="1600" height="960" alt="{e(logo_alt)}"></picture></h1></header>'
-            '<nav><a style="color:inherit" href="#status">'+t("Status","Stav")+'</a> · <a style="color:inherit" href="#history">'+t("Alerts","Incidenty")+'</a> · <a style="color:inherit" href="#ips">IPS</a> · <a style="color:inherit" href="#ips-history">'+t("IPS history","História IPS")+'</a></nav><section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
-            '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
-            '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
-            '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
-            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("IPS control","Ovládanie IPS")+'</h2><p>'+t("Inline activation requires verified interfaces, administrator authorization and explicit confirmation.","Aktivácia inline IPS vyžaduje overené rozhrania, oprávnenie administrátora a výslovné potvrdenie.")+'</p>'+ips_html+'</section><section id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></html>')
+            '<nav><a style="color:inherit" href="#status">'+t("Status","Stav")+'</a> · <a style="color:inherit" href="#history">'+t("Alerts","Incidenty")+'</a> · <a style="color:inherit" href="#ips">IPS</a> · <a style="color:inherit" href="#ips-history">'+t("IPS history","História IPS")+'</a></nav>'+settings_html+'<section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("IPS control","Ovládanie IPS")+'</h2><p>'+t("Inline activation requires verified interfaces, administrator authorization and explicit confirmation.","Aktivácia inline IPS vyžaduje overené rozhrania, oprávnenie administrátora a výslovné potvrdenie.")+'</p>'+ips_html+'</section><section id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></html>')
 
 class Handler(BaseHTTPRequestHandler):
     # Authorization remains closed unless the reviewed Supervisor is verified.
     ips_preview_key = secrets.token_bytes(32)
     ips_control = None
     ips_trusted_supervisor = False
+    def admin_context(self, scope):
+        if self.ips_trusted_supervisor is not True:
+            return None, ""
+        identity = principal(self.client_address[0], self.headers,
+                             trusted_supervisor=self.ips_trusted_supervisor)
+        if not identity or identity.get("verified") is not True or identity.get("admin") is not True:
+            return None, ""
+        message = (scope + ":" + identity["id"]).encode()
+        return identity, hmac.new(CSRF_KEY, message, "sha256").hexdigest()
+
     def ips_context(self):
-        if self.ips_control is None or self.ips_trusted_supervisor is not True:
+        if self.ips_control is None:
             return None, ""
-        identity = runpy.run_path("/opt/hacze_scutelis/ips/ips-ingress-auth.py")["principal"](
-            self.client_address[0], self.headers, trusted_supervisor=True)
-        if not identity or identity.get("admin") is not True:
-            return None, ""
-        import hmac
-        token = hmac.new(TOKEN.encode(), ("ips:"+identity["id"]).encode(), "sha256").hexdigest()
-        return identity, token
+        return self.admin_context("ips")
+
     def ips_controls(self, rule_query=""):
         identity, token = self.ips_context()
         if not identity:
@@ -550,12 +561,13 @@ class Handler(BaseHTTPRequestHandler):
             if target.path!="/" or target.netloc or target.scheme:
                 return self.send(404,"Not found")
             query=parse_qs(target.query,keep_blank_values=True,max_num_fields=6)
+            _, settings_token = self.admin_context("settings")
             if "rule_search" in query:
                 if set(query)!={"rule_search"} or len(query["rule_search"])!=1 or len(query["rule_search"][0])>128:
                     return self.send(400,"Invalid search")
-                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(query["rule_search"][0])),dashboard=True)
+                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(query["rule_search"][0]),settings_token=settings_token),dashboard=True)
             else:
-                self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls()),dashboard=True)
+                self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls(),settings_token=settings_token),dashboard=True)
         except (OSError, ValueError, TypeError, KeyError):
             self.send(503,"Configuration unavailable / Konfigurácia nedostupná")
     def do_POST(self):
@@ -575,6 +587,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.ips_post(approvals=True)
         if self.path != "/":
             return self.send(404,"Not found")
+        identity, expected_token = self.admin_context("settings")
+        if not identity:
+            return self.send(403,"Forbidden")
         try:
             if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
                 return self.send(415,"Unsupported content type")
@@ -587,10 +602,10 @@ class Handler(BaseHTTPRequestHandler):
             body=self.rfile.read(n)
             if len(body)!=n:
                 return self.send(400,"Invalid request")
-            form = parse_qs(body.decode("utf-8"), max_num_fields=12)
+            form = parse_qs(body.decode("utf-8"), max_num_fields=12, keep_blank_values=True, strict_parsing=True, errors="strict")
             if set(form) - {"token","language","interface","feed","extra","interval","theme"} or any(len(v)!=1 for k,v in form.items() if k!="extra"):
                 return self.send(400,"Invalid fields")
-            if not secrets.compare_digest(form.get("token",[""])[0],TOKEN):
+            if not secrets.compare_digest(form.get("token",[""])[0].encode(),expected_token.encode()):
                 return self.send(403,"Forbidden")
             opts, sel = settings()
             lang = form.get("language",[""])[0]

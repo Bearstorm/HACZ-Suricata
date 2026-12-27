@@ -1,5 +1,7 @@
 import http.client
 import json
+import re
+import hmac
 import struct
 import xml.etree.ElementTree as ET
 import runpy
@@ -9,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 m = runpy.run_path(str(Path(__file__).with_name("web-v013.py")))
-for version in ("2026.12.2","2026.12.10","2027.1.0","2030.12.1"):
+for version in ("2026.12.2","2026.12.4","2026.12.10","2027.1.0","2030.12.1"):
     assert m["supported_supervisor_version"](version),version
 for version in ("2026.12.1","2026.11.99","2025.12.2","2027.0.0","2027.13.0","2027.1.0b1","",None,2027):
     assert not m["supported_supervisor_version"](version),version
@@ -19,21 +21,27 @@ with tempfile.TemporaryDirectory() as d:
     m["page"].__globals__["ROOT"] = root
     (root / "options.json").write_text(json.dumps({"et_pro_key":"fixture-private-key","live_capture":False}))
     class TestHandler(m["Handler"]):
-        def allowed(self):
-            return self.headers.get("X-Test-Allow") == "yes"
+        ips_trusted_supervisor=True
+        peer="172.30.32.2"
+        def setup(self):
+            super().setup()
+            self.client_address=(self.peer,self.client_address[1])
+    admin={"X-Remote-User-Id":"a"*32,"X-Remote-User-Groups":"system-admin"}
+    other={**admin,"X-Remote-User-Id":"b"*32}
+    user={**admin,"X-Remote-User-Groups":"system-users"}
     server = m["HTTPServer"](("127.0.0.1",0),TestHandler)
     thread = threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
-    def request(method="GET",fields=None,allowed=True,language="sk-SK"):
+    def request(method="GET",fields=None,allowed=True,language="sk-SK",identity=admin,path="/"):
         conn = http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
         headers = {"Accept-Language":language}
-        if allowed:
-            headers["X-Test-Allow"]="yes"
+        headers.update(identity)
+        TestHandler.peer="172.30.32.2" if allowed else "127.0.0.1"
         body = None
         if fields is not None:
             body = urlencode(fields,doseq=True)
             headers["Content-Type"]="application/x-www-form-urlencoded"
-        conn.request(method,"/",body,headers)
+        conn.request(method,path,body,headers)
         response=conn.getresponse()
         result=response.status,response.read().decode()
         conn.close()
@@ -42,8 +50,10 @@ with tempfile.TemporaryDirectory() as d:
         for method in ("GET","POST","HEAD","OPTIONS","PUT","DELETE"):
             assert request(method,allowed=False)[0]==403
         conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
+        TestHandler.peer="172.30.32.2"
         conn.putrequest("POST","/")
-        conn.putheader("X-Test-Allow","yes")
+        for name,value in admin.items():
+            conn.putheader(name,value)
         conn.putheader("Content-Type","application/x-www-form-urlencoded")
         conn.putheader("Content-Length","0")
         conn.putheader("Content-Length","1")
@@ -52,7 +62,8 @@ with tempfile.TemporaryDirectory() as d:
         conn.close()
         def asset(name, allowed=True):
             conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
-            conn.request("GET","/"+name,headers={"X-Test-Allow":"yes"} if allowed else {})
+            TestHandler.peer="172.30.32.2" if allowed else "127.0.0.1"
+            conn.request("GET","/"+name)
             response=conn.getresponse()
             raw=response.read()
             conn.close()
@@ -83,12 +94,58 @@ with tempfile.TemporaryDirectory() as d:
         assert "Tvoja sieť. Tvoj štít." in body
         assert 'data-theme="auto"' in body and "prefers-color-scheme:dark" in body
         assert "fixture-private-key" not in body
-        fields={"token":m["TOKEN"],"language":"en","interface":"auto","feed":"et/open","extra":["oisf/trafficid"],"interval":"12"}
-        assert request("POST",dict(fields,token="bad"))[0]==403
+        def token(markup):
+            tokens=re.findall(r'name="token" value="([a-f0-9]{64})"',markup)
+            assert len(tokens)==1
+            return tokens[0]
+        def snapshot():
+            return {f.relative_to(root):(f.read_bytes(),f.stat().st_mtime_ns) for f in root.rglob("*") if f.is_file()}
+        def read_only(identity,logo):
+            for path in ("/","/?rule_search=42"):
+                code,html=request(identity=identity,path=path)
+                assert code==200 and 'id="status"' in html and 'id="history"' in html
+                assert 'method="post"' not in html and 'name="token"' not in html
+                assert 'name="feed"' not in html and 'name="interface"' not in html
+                assert 'name="theme"' not in html and 'name="language"' not in html
+                assert logo in html and "fixture-private-key" not in html
+        csrf=token(body)
+        foreign=token(request(identity=other)[1])
+        assert csrf!=foreign
+        ips_token=hmac.new(m["CSRF_KEY"],("ips:"+admin["X-Remote-User-Id"]).encode(),"sha256").hexdigest()
+        assert ips_token!=csrf and ips_token not in body
+        fields={"token":csrf,"language":"en","interface":"auto","feed":"et/open","extra":["oisf/trafficid"],"interval":"12"}
+        def denied_cases(logo):
+            before=snapshot()
+            proposed=dict(fields,interval="22",theme="dark",language="en",extra=["abuse.ch/feodotracker"])
+            for headers in (user,{},{"X-Remote-User-Groups":"system-admin"},
+                            {**admin,"X-Remote-User-Id":"invalid"},
+                            {**admin,"x-remote-user-id":"b"*32},
+                            {**user,"x-remote-user-groups":"system-admin"},
+                            {**user,"X-Forwarded-For":"172.30.32.2","X-Forwarded-Groups":"system-admin"}):
+                read_only(headers,logo)
+                assert request("POST",proposed,identity=headers)[0]==403
+                assert snapshot()==before
+            assert request("POST",proposed,identity=other)[0]==403
+            assert request("POST",proposed,allowed=False,identity={**admin,"X-Forwarded-For":"172.30.32.2"})[0]==403
+            for bad in ("bad","",foreign,ips_token,"č"):
+                assert request("POST",dict(proposed,token=bad))[0]==403
+            assert request("POST",dict(proposed,token=[csrf,""]))[0]==400
+            assert request("POST",{k:v for k,v in proposed.items() if k!="token"})[0]==403
+            TestHandler.ips_trusted_supervisor=False
+            try:
+                read_only(admin,logo)
+                assert request("POST",proposed)[0]==403
+            finally:
+                TestHandler.ips_trusted_supervisor=True
+            assert snapshot()==before
+        (root/"status").mkdir(exist_ok=True)
+        (root/"status/interface-selection").write_text("previous-card\n")
+        denied_cases("./logo-sk.svg")
         assert request("POST",dict(fields,interval="1"))[0]==400
         assert request("POST",dict(fields,live_capture="true"))[0]==400
         assert not (root/"status/feed-settings.json").exists()
         assert request("POST",fields)[0]==303
+        assert (root/"status/interface-selection").read_text().strip()=="auto"
         english=request()[1]
         assert "Settings" in english and "Your Network. Your Shield." in english
         assert "./logo-en.svg" in english and "./logo-en.png" in english
@@ -100,8 +157,9 @@ with tempfile.TemporaryDirectory() as d:
             assert (root/"status/theme").read_text().strip()==theme
         assert request("POST",dict(fields,theme="invalid"))[0]==400
         assert (root/"status/theme").read_text().strip()=="auto"
+        denied_cases("./logo-en.svg")
         saved=json.loads((root/"status/feed-settings.json").read_text())
-        assert saved["update_interval_hours"]==12
+        assert saved=={"rule_feed":"et/open","additional_sources":["oisf/trafficid"],"update_interval_hours":12}
         assert "fixture-private-key" not in json.dumps(saved)
         assert json.loads((root/"options.json").read_text())["live_capture"] is False
     finally:

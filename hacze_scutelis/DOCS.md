@@ -22,6 +22,12 @@ Unreleased branch for an isolated amd64 HAOS test system. Back up the add-on, it
 
 Nevydaná vetva pre izolované testovacie HAOS na amd64. Zálohujte doplnok, dáta aj presnú verziu zdrojov. Na čistom testovacom systéme skopírujte skontrolovaný adresár `hacze_scutelis` do `/addons/hacze_scutelis`. Obnovte obchod s aplikáciami, nainštalujte lokálny doplnok, overte oprávnenia a spustite ho ručne. Pridanie verejného repozitára použije jeho predvolenú vetvu. Kandidát žiada sieť hostiteľa, NET_ADMIN, NET_RAW a prístup k API Core aj pri vypnutých upozorneniach.
 
+## Settings access / Prístup k nastaveniam
+
+Only verified Ingress administrators can save shared settings, including language and appearance. Other viewers can read status and history. If Supervisor verification fails, settings remain locked.
+
+Spoločné nastavenia vrátane jazyka a vzhľadu môže meniť iba overený správca cez Ingress. Ostatní používatelia môžu prezerať stav a históriu. Pri neúspešnom overení Supervisora zostanú nastavenia zamknuté.
+
 ## Passive IDS / Pasívny IDS
 1. Keep live_capture disabled on first startup. Check the Ingress page, rule diagnostics and offline self-test.
 2. Select a physical Ethernet interface in the app UI. With multiple cards choose explicitly; automatic selection is not sufficient to authorize live capture.
