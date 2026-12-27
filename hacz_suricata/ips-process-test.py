@@ -1,4 +1,6 @@
 import runpy
+import subprocess
+from unittest.mock import Mock
 import sys
 import unittest
 from pathlib import Path
@@ -24,5 +26,31 @@ class ProcessTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.controller.start(["/nonexistent-hacz-test-binary"],validated=True)
         self.assertEqual(self.controller.status()["state"],"stopped")
+
+    def test_timeout_escalation(self):
+        child=Mock()
+        child.poll.side_effect=[None,None,-9]
+        child.wait.side_effect=[subprocess.TimeoutExpired("test",1),-9]
+        controller=Controller(spawn=Mock(return_value=child))
+        self.assertEqual(controller.start(["test"],validated=True)["state"],"running")
+        self.assertEqual(controller.stop(timeout=1),{"state":"exited","exit_code":-9})
+        child.terminate.assert_called_once_with()
+        child.kill.assert_called_once_with()
+
+    def test_immediate_exit(self):
+        child=Mock()
+        child.poll.return_value=7
+        controller=Controller(spawn=Mock(return_value=child))
+        self.assertEqual(controller.start(["test"],validated=True),{"state":"exited","exit_code":7})
+        controller.stop()
+        child.terminate.assert_not_called()
+        child.kill.assert_not_called()
+
+    def test_invalid_argv(self):
+        for argv in (None, "test", [], [""], [42]):
+            with self.subTest(argv=argv):
+                with self.assertRaises(ValueError):
+                    self.controller.start(argv,validated=True)
+                self.assertEqual(self.controller.status()["state"],"stopped")
 
 if __name__=="__main__": unittest.main()
