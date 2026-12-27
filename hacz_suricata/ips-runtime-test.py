@@ -59,4 +59,28 @@ class CoordinatorTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): runtime.start()
             process.start_candidate.assert_not_called()
             self.assertFalse((root/"runtime").exists())
+    def test_candidate_launch_and_readiness(self):
+        import tempfile
+        from unittest.mock import Mock
+        Runtime=runpy.run_path(str(Path(__file__).with_name("ips-runtime.py")))["Runtime"]
+        item={k:True for k in ("physical","carrier","dedicated","no_addresses","no_routes","no_master","offloads_verified")}
+        item["mtu"]=1500
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"source").write_text('drop icmp any any -> any any (msg:"Test"; sid:12345; rev:1;)\n')
+            (root/"base").write_text("{}\n")
+            process=Mock()
+            process.status.return_value={"state":"stopped"}
+            process.recovery_required.return_value=False
+            wait=Mock()
+            runtime=Runtime(process,lambda:{"mode":"ips","confirm_inline":True,"inline_a":"a","inline_b":"b"},lambda:{"a":item,"b":item},root/"runtime",root/"source",root/"base",storage_ok=lambda:True,selftest_ok=lambda:True,wait=wait)
+            runtime.start()
+            self.assertTrue(runtime.rules.read_text().startswith("alert "))
+            self.assertTrue(runtime.snapshot.read_text().startswith("drop "))
+            process.start_candidate.assert_called_once()
+            wait.assert_called_once()
+            wait.side_effect=TimeoutError("not ready")
+            with self.assertRaises(TimeoutError): runtime.start()
+            process.stop.assert_called_once()
+
 if __name__=="__main__": unittest.main()
