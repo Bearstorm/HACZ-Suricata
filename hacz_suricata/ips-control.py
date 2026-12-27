@@ -1,5 +1,6 @@
 """Experimental in-process action boundary. No HTTP routes or production activation."""
 import threading
+import secrets
 
 class Control:
     def __init__(self, controller, *, enabled=False, launch=None, deactivate=None, approve=None, storage_ok=None, readiness=None):
@@ -13,6 +14,7 @@ class Control:
         self._readiness=readiness
         self._policy_known=False
         self._approved={}
+        self._revision=secrets.token_hex(16)
 
         self._lock=threading.RLock()
 
@@ -28,6 +30,7 @@ class Control:
                     ready={"ready":False,"reason":"preflight_error"}
             return {"process":process,
                     "policy_state":("blocking" if self._approved else "detection") if running and self._policy_known else ("unknown" if running else "stopped"),
+                    "policy_revision":self._revision,
                     "approved_rules":dict(self._approved) if running and self._policy_known else None,
                     "readiness_reason":ready.get("reason","unknown"),
                     "recovery_required":self._controller.recovery_required(),
@@ -49,15 +52,18 @@ class Control:
             self._storage_fault=not healthy
             return healthy
 
-    def apply_approvals(self, approvals):
+    def apply_approvals(self, approvals, *, expected_revision=None):
         """Trusted caller only; serialized with all other engine actions."""
         with self._lock:
             if not self._enabled or self._approve is None:
                 raise PermissionError("Policy changes disabled")
             if self._controller.status()["state"]!="running" or self._controller.recovery_required():
                 raise RuntimeError("No healthy owned engine")
+            if expected_revision is not None and (expected_revision!=self._revision or not self._policy_known):
+                raise RuntimeError("Policy changed; reload and review again")
             if not self.storage_check():
                 raise RuntimeError("Storage prerequisite failed")
+            self._revision=secrets.token_hex(16)
             try:
                 stale=self._approve(approvals)
             except Exception:
@@ -92,10 +98,12 @@ class Control:
                 if state!="running":
                     raise RuntimeError("No owned engine running")
                 self._controller.stop()
+                self._revision=secrets.token_hex(16)
                 self._policy_known=False
             elif action=="deactivate":
                 if state!="running" or self._deactivate is None:
                     raise RuntimeError("Deactivation unavailable")
+                self._revision=secrets.token_hex(16)
                 try:
                     self._deactivate()
                 except Exception:
