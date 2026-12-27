@@ -10,6 +10,8 @@ class ProcessController:
     def __init__(self, spawn=subprocess.Popen, *, lock_path=None):
         self._spawn=spawn
         self._process=None
+        self._unexpected_exit=None
+        self._stop_requested=False
         self._owner=Ownership(lock_path) if lock_path is not None else None
         self._lock=threading.RLock()
 
@@ -18,8 +20,11 @@ class ProcessController:
             if self._process is None:
                 return {"state":"stopped","exit_code":None}
             code=self._process.poll()
-            if code is not None and self._owner is not None:
-                self._owner.release()
+            if code is not None:
+                if not self._stop_requested:
+                    self._unexpected_exit=code
+                if self._owner is not None:
+                    self._owner.release()
             return {"state":"running" if code is None else "exited","exit_code":code}
 
     def start(self, argv, *, validated=False, prepare=None):
@@ -28,6 +33,8 @@ class ProcessController:
                 raise ValueError("Validation required")
             if self.status()["state"]=="running":
                 raise RuntimeError("Process already running")
+            if self._unexpected_exit is not None:
+                raise RuntimeError("Unexpected engine exit requires explicit recovery acknowledgement")
             if not isinstance(argv,(tuple,list)) or not argv or not all(isinstance(a,str) and a for a in argv):
                 raise ValueError("Invalid argument vector")
             kwargs={"shell":False,"stdin":subprocess.DEVNULL}
@@ -38,6 +45,7 @@ class ProcessController:
                 if prepare is not None:
                     prepare()
                 self._process=self._spawn(list(argv),**kwargs)
+                self._stop_requested=False
             except BaseException:
                 if self._owner is not None:
                     self._owner.release()
@@ -71,10 +79,27 @@ class ProcessController:
         argv=[*prefix,"suricata","--af-packet","-c",str(config),"-l",str(directory)]
         return self.start(argv,prepare=prepare)
 
+    def recovery_required(self):
+        with self._lock:
+            self.status()
+            return self._unexpected_exit is not None
+
+    def acknowledge_recovery(self):
+        """Clear an observed failure only; never start an engine."""
+        with self._lock:
+            if self.status()["state"]=="running":
+                raise RuntimeError("Cannot acknowledge while engine is running")
+            if self._unexpected_exit is None:
+                return False
+            self._unexpected_exit=None
+            self._stop_requested=True
+            return True
+
     def stop(self, timeout=5):
         with self._lock:
             if self.status()["state"]!="running":
                 return self.status()
+            self._stop_requested=True
             try:
                 self._process.terminate()
             except ProcessLookupError:
