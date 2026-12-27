@@ -11,6 +11,15 @@ import subprocess
 from pathlib import Path
 store=runpy.run_path(str(Path(__file__).with_name("ips-history-store.py")))
 collect=runpy.run_path(str(Path(__file__).with_name("ips-history-collect.py")))["collect"]
+def request_reopen(log_dir,reopen=None):
+    if reopen is not None:
+        if reopen() is False:
+            raise RuntimeError("reopen rejected")
+        return
+    response=subprocess.run(["suricatasc","-c","reopen-log-files",str(log_dir/"command.sock")],check=True,capture_output=True,timeout=10)
+    if json.loads(response.stdout).get("return")!="OK":
+        raise RuntimeError("reopen rejected")
+
 def rotate_consumed(log_dir,cursor,*,limit=64*1024**2,reopen=None):
     """Rotate a fully ingested EVE file; preserve the old inode until drained."""
     log_dir=Path(log_dir)
@@ -28,11 +37,8 @@ def rotate_consumed(log_dir,cursor,*,limit=64*1024**2,reopen=None):
     # A later tick drains it before collecting the new file.
     eve.rename(pending)
     try:
-        if reopen is None:
-            subprocess.run(["suricatasc","-c","reopen-log-files",str(log_dir/"command.sock")],check=True,capture_output=True,timeout=10)
-        else:
-            reopen()
-    except (OSError,subprocess.SubprocessError,RuntimeError):
+        request_reopen(log_dir,reopen)
+    except (OSError,subprocess.SubprocessError,RuntimeError,ValueError):
         # Keep both paths intact; subsequent ticks must not delete pending data.
         return False
     return True
@@ -57,6 +63,7 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                 if result["state"]!="ok":
                     return result
                 if target==pending:
+                    retry=root/"reopen.retry"
                     # Do not discard a renamed file while any process still has it open.
                     # The addon runs in its own PID namespace.
                     info=pending.stat()
@@ -77,9 +84,26 @@ def tick(log_dir,state_dir,*,min_free=5*1024**3,max_rows=10000,retention_days=30
                             opened=True
                         if opened: break
                     if not opened and result.get("offset")==info.st_size and not result.get("skipping"):
+                        cursor.unlink(missing_ok=True)
                         pending.unlink()
+                        retry.unlink(missing_ok=True)
+                    elif opened:
+                        # Rate-limit retries across worker restarts; preserve pending on failure.
+                        now=time.time()
+                        if not retry.exists() or not 0<=now-retry.stat().st_mtime<30:
+                            retry.touch()
+                            try:
+                                request_reopen(log_dir,reopen)
+                            except (OSError,subprocess.SubprocessError,RuntimeError,ValueError):
+                                pass
+                        result["state"]="rotation_pending"
+                    elif result.get("offset")!=info.st_size or result.get("skipping"):
+                        result["state"]="rotation_draining"
                 elif (log_dir/"command.sock").is_socket() or reopen is not None:
                     rotate_consumed(log_dir,cursor,limit=rotate_bytes,reopen=reopen)
+                    if pending.exists():
+                        (root/"reopen.retry").touch()
+                        result["state"]="rotation_pending"
                 return result
             except FileNotFoundError:
                 if database.is_file() and shutil.disk_usage(root).free>=min_free:
