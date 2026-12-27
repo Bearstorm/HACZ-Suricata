@@ -139,6 +139,8 @@ assert apply(root/"source.rules",approvals,root/"config.yaml",root/"test.rules",
         run("ip","netns","exec","haczleft","arping","-c","1","-w","4","-I","left0","198.18.0.3")
         assert subprocess.run(ping+["198.18.0.3"],timeout=10).returncode==1
         print("Scoped SID exemption and independent drop verified",flush=True)
+        run("ip","-n","haczleft","addr","add","198.18.0.4/24","dev","left0")
+        subprocess.run([*prefix,sys.executable,"hacz_suricata/ips-lab-host-test.py",str(directory)],check=True,timeout=300)
         run(*prefix,sys.executable,"hacz_suricata/ips-emergency.py",str(directory/"source.rules"),config,str(directory/"test.rules"),str(directory/"command.sock"))
         assert process.status()["state"]=="running"
         run("ip","netns","exec","haczleft","ping","-c","2","-W","2","198.18.0.2")
