@@ -32,7 +32,17 @@ with tempfile.TemporaryDirectory() as d:
         conn.close()
         return result
     try:
-        assert request(allowed=False)[0]==403
+        for method in ("GET","POST","HEAD","OPTIONS","PUT","DELETE"):
+            assert request(method,allowed=False)[0]==403
+        conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
+        conn.putrequest("POST","/")
+        conn.putheader("X-Test-Allow","yes")
+        conn.putheader("Content-Type","application/x-www-form-urlencoded")
+        conn.putheader("Content-Length","0")
+        conn.putheader("Content-Length","1")
+        conn.endheaders()
+        assert conn.getresponse().status==400
+        conn.close()
         code,body=request()
         assert code==200 and "Nastavenia" in body
         assert 'data-theme="auto"' in body and "prefers-color-scheme:dark" in body
