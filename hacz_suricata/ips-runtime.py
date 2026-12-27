@@ -106,7 +106,7 @@ def addon_control(root=Path("/data"), *, enabled=False, reader=None):
                     Path("/etc/suricata/suricata.yaml"),
                     storage_ok=lambda:storage(root)["storage_ok"],
                     selftest_ok=lambda:(root/"last_selftest").is_file())
-    return Control(process,enabled=enabled,launch=runtime.start,deactivate=runtime.deactivate)
+    return Control(process,enabled=enabled,launch=runtime.start,deactivate=runtime.deactivate,approve=runtime.apply_approvals)
 
 if __name__=="__main__":
     try:
