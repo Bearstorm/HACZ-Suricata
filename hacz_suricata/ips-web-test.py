@@ -97,6 +97,36 @@ class PanelTests(unittest.TestCase):
             rows=store["read"](state/"history.sqlite")
             self.assertEqual({row["signature_id"] for row in rows},{"101","102","103"})
 
+    def test_pressure_reclaims_only_closed_committed_log(self):
+        service=runpy.run_path("/opt/hacz-ips/ips-history-service.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            logs=root/"logs"
+            logs.mkdir()
+            state=root/"history"
+            eve=logs/"eve.json"
+            pending=logs/"eve.json.pending"
+            event=json.dumps({"timestamp":datetime.now(timezone.utc).isoformat(),
+                "event_type":"alert","alert":{"signature_id":123,"action":"blocked"}})+"\n"
+            eve.write_text(event)
+            service["tick"](logs,state,min_free=0)
+            eve.rename(pending)
+            with pending.open("ab") as handle:
+                self.assertEqual(service["tick"](logs,state,min_free=10**30)["state"],"storage_guard")
+                self.assertTrue(pending.exists())
+            with pending.open("a") as handle:
+                handle.write(event)
+            self.assertEqual(service["tick"](logs,state,min_free=10**30)["state"],"storage_guard")
+            self.assertTrue(pending.exists())
+            # Commit the remaining bytes while the old inode is still open.
+            with pending.open("ab"):
+                service["tick"](logs,state,min_free=0,reopen=lambda:True)
+                size=pending.stat().st_size
+            result=service["tick"](logs,state,min_free=10**30)
+            self.assertEqual(result["reclaimed_bytes"],size)
+            self.assertFalse(pending.exists())
+            self.assertTrue((state/"history.sqlite").is_file())
+
     def test_closed_pending_partial_tail(self):
         service=runpy.run_path("/opt/hacz-ips/ips-history-service.py")
         with tempfile.TemporaryDirectory() as tmp:
