@@ -44,3 +44,14 @@ import json,sys
 events=[json.loads(line) for line in open(sys.argv[1])]
 assert any(e.get("event_type")=="alert" and e.get("alert",{}).get("signature_id")==990001 and e["alert"].get("action")=="blocked" for e in events), "No explicit blocked verdict"
 PY
+
+# Verify that the standalone history reader reports the actual EVE verdict.
+python3 - "$tmp/eve.json" <<'PY'
+import runpy,sys
+read=runpy.run_path('hacz_suricata/ips-history.py')['read']
+events=read(sys.argv[1],verdict="blocked",limit=200)
+assert any(e["signature_id"]=="990001" and e["verdict"]=="blocked" for e in events), "Blocked event missing from standalone history"
+assert all(e["verdict"]=="blocked" for e in events)
+assert all(e["verdict"]=="detected" for e in read(sys.argv[1],verdict="detected"))
+print("Standalone IPS history verified against actual EVE verdicts",flush=True)
+PY
