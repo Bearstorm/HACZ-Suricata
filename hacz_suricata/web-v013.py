@@ -180,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
                 if source.stat().st_size>128*1024**2:
                     raise ValueError("Rule snapshot too large")
                 catalog=runpy.run_path("/opt/hacz-ips/ips-rule-policy.py")["catalog"]
-                result+=panel["render_catalog"](catalog(source.read_text(),rule_query),status["approved_rules"],token,rule_query)
+                result+=panel["render_catalog"](catalog(source.read_text(),rule_query),status["approved_rules"],token,rule_query,revision=status["policy_revision"])
             except (OSError,ValueError,TypeError):
                 result+="<p>Rule catalog unavailable / Katalóg pravidiel nedostupný</p>"
         return result
@@ -204,7 +204,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400,"Invalid request")
         code=runpy.run_path("/opt/hacz-ips/ips-http-adapter.py")["handle_approvals" if approvals else "handle"](
             self.ips_control, method="POST", peer=self.client_address[0],
-            headers=self.headers, body=body, expected_csrf=token, trusted_supervisor=True)
+            headers=self.headers, body=body, expected_csrf=token, trusted_supervisor=True,
+            **({"require_revision":True} if approvals else {}))
         if code==204:
             self.send_response(303)
             self.send_header("Location","../#ips")
