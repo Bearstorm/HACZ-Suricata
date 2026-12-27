@@ -74,3 +74,38 @@ def catalog(source, query="", limit=50):
         if len(result)>=limit:
             break
     return result
+
+def validate_exceptions(entries):
+    """Validate operator-defined single-host exception records, not networks."""
+    import ipaddress
+    if not isinstance(entries,list) or len(entries)>128:
+        raise ValueError("Invalid exception list")
+    result=[]
+    seen=set()
+    for entry in entries:
+        if not isinstance(entry,dict) or set(entry)!={"kind","ip","sid","reason"}:
+            raise ValueError("Invalid exception fields")
+        kind=entry["kind"]
+        if kind not in ("rule_ip","bypass_ip"):
+            raise ValueError("Invalid exception kind")
+        value=entry["ip"]
+        if not isinstance(value,str) or "%" in value or "/" in value:
+            raise ValueError("Single IP address required")
+        ip=ipaddress.ip_address(value)
+        if ip.is_unspecified or ip.is_multicast or ip.is_loopback:
+            raise ValueError("Unsupported host address")
+        sid=entry["sid"]
+        if kind=="rule_ip":
+            if type(sid) is not int or not 1<=sid<=4294967295:
+                raise ValueError("Invalid SID")
+        elif sid is not None:
+            raise ValueError("Bypass must not specify SID")
+        reason=entry["reason"]
+        if not isinstance(reason,str) or not reason.strip() or len(reason)>256 or any(ord(c)<32 for c in reason):
+            raise ValueError("Reason required")
+        key=(kind,str(ip),sid)
+        if key in seen:
+            raise ValueError("Duplicate exception")
+        seen.add(key)
+        result.append(dict(kind=kind,ip=str(ip),sid=sid,reason=reason.strip()))
+    return result
