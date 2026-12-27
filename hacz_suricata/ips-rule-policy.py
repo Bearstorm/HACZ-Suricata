@@ -232,3 +232,27 @@ def remove_saved_exception(path, source, kind, ip, sid):
         if os.path.exists(tmp):
             os.unlink(tmp)
     return review_saved_exceptions(source,retained)
+
+def add_saved_exception(path, source, entry):
+    """Add one reviewed draft, retaining original fingerprints of other drafts."""
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+    path=Path(path)
+    existing=load_reviewed_exceptions(path,source)
+    records=[{k:v for k,v in row.items() if k!="state"} for row in existing]
+    records.extend(exception_catalog(source,[entry]))
+    reviewed=review_saved_exceptions(source,records)
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=".exceptions-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as out:
+            json.dump(records,out,ensure_ascii=True,separators=(",",":"))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return reviewed
