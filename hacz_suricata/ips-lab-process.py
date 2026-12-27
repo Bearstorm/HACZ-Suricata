@@ -11,21 +11,21 @@ def run(*args, **kwargs):
     return subprocess.run(args,check=True,timeout=30,**kwargs)
 prefix=["ip","netns","exec","haczips"]
 config=str(directory/"config.yaml")
-run(*prefix,"suricata","-T","-c",config,"-S",str(directory/"test.rules"),"-l",str(directory))
 with (directory/"process.log").open("w") as log:
     owner_class=runpy.run_path(str(Path(__file__).with_name("ips-owner.py")))["Ownership"]
     lock_path=directory/"engine-test.lock"
-    owner=owner_class(lock_path)
-    owner.acquire()
     def spawn(argv, **kwargs):
-        return subprocess.Popen(argv,stdout=log,stderr=subprocess.STDOUT,pass_fds=(owner.fd,),**kwargs)
-    process=controller(spawn)
+        return subprocess.Popen(argv,stdout=log,stderr=subprocess.STDOUT,**kwargs)
+    def validate_in_namespace(argv, **kwargs):
+        return subprocess.run(prefix+argv,**kwargs)
+    process=controller(spawn,lock_path=lock_path)
     try:
-        process.start(prefix+["suricata","--af-packet","-c",config,"-l",str(directory)],validated=True)
+        process.start_candidate(config,directory/"test.rules",directory,runner=validate_in_namespace,prefix=prefix)
+        print("Candidate validated and launched through controller",flush=True)
         time.sleep(8)
         assert process.status()["state"]=="running"
         # Closing the parent's descriptor models loss of its lock reference.
-        owner.release()
+        process._owner.release()
         contender=owner_class(lock_path)
         try:
             contender.acquire()
@@ -48,10 +48,7 @@ with (directory/"process.log").open("w") as log:
         run("ip","netns","exec","haczleft","ping","-c","2","-W","2","198.18.0.2")
         time.sleep(3)
     finally:
-        try:
-            result=process.stop(timeout=15)
-        finally:
-            owner.release()
+        result=process.stop(timeout=15)
     assert result=={"state":"exited","exit_code":0},result
     with owner_class(lock_path):
         print("Engine ownership released after shutdown",flush=True)
