@@ -22,7 +22,7 @@ CASES = {
     "detect": "alert " + MATCH + '\ndrop tcp !198.18.0.1 any -> !198.18.0.1 any (msg:"Lab enforcement"; flow:established; content:"HACZ-LAB"; sid:990012; rev:1;)',
 }
 
-def endpoint(ns, address, stack):
+def endpoint(ns, address, stack, kind=socket.SOCK_STREAM):
     # A socket stays in its creation namespace. Restore the caller immediately.
     libc = ctypes.CDLL(None, use_errno=True)
     def enter(fd):
@@ -31,7 +31,7 @@ def endpoint(ns, address, stack):
     with open("/proc/self/ns/net","rb") as original, open("/run/netns/"+ns,"rb") as target:
         enter(target.fileno())
         try:
-            sock = stack.enter_context(socket.socket())
+            sock = stack.enter_context(socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET,kind))
         finally:
             enter(original.fileno())
     sock.settimeout(4)
@@ -76,6 +76,48 @@ def measure(root, case, direction, phase, pair):
                 actions.add((a["signature_id"],a.get("action"),e.get("verdict",{}).get("action")))
     print("PROBE",case,direction,phase,"delivered",delivered,"EVE",sorted(actions),flush=True)
     return delivered,actions
+
+def udp_matrix(root,compiler,load,hosts):
+    """Test packet delivery and matching EVE records over both IP families."""
+    for ns,dev,addr in (("haczleft","left0","2001:db8::1"),("haczright","right0","2001:db8::2"),
+                        ("haczleft","left0","2001:db8::4")):
+        subprocess.run(["ip","-n",ns,"-6","addr","add",addr+"/64","dev",dev,"nodad"],
+                       timeout=5,check=True)
+    rule='alert udp any any -> any any (msg:"Lab UDP"; content:"HACZ-LAB"; sid:990013; rev:1;)'
+    policy,stale=compiler["render_exception_policy"](rule,{990013:compiler["fingerprint"](rule)},hosts)
+    assert not stale
+    load(policy)
+    for left,right,other in ((HOST,RIGHT,OTHER),("2001:db8::1","2001:db8::2","2001:db8::4")):
+        for direction in ("src","dst","control"):
+            with ExitStack() as stack:
+                a=endpoint("haczleft",other if direction=="control" else left,stack,socket.SOCK_DGRAM)
+                b=endpoint("haczright",right,stack,socket.SOCK_DGRAM)
+                tx,rx=(b,a) if direction=="dst" else (a,b)
+                tx.sendto(b"warm",rx.getsockname())
+                assert rx.recv(64)==b"warm"
+                eve=root/"eve.json"
+                offset=eve.stat().st_size
+                tx.sendto(MARK,rx.getsockname())
+                rx.settimeout(1.5)
+                try:
+                    delivered=rx.recv(64)==MARK
+                except socket.timeout:
+                    delivered=False
+                assert delivered==(direction!="control")
+                deadline=time.monotonic()+5
+                while True:
+                    with eve.open("rb") as stream:
+                        stream.seek(offset)
+                        events=[json.loads(line) for line in stream if line.endswith(b"\n")]
+                    alerts=[e["alert"] for e in events if e.get("event_type")=="alert"
+                            and e.get("src_port")==tx.getsockname()[1] and e.get("dest_port")==rx.getsockname()[1]]
+                    if alerts:
+                        break
+                    assert time.monotonic()<deadline,"Missing UDP EVE"
+                    time.sleep(.2)
+                assert all(a["action"]==("allowed" if delivered else "blocked") for a in alerts)
+                assert all(("HACZ SID 990013" in a["signature"]) if delivered else a["signature_id"]==990013 for a in alerts)
+                print("UDP matrix",left,direction,delivered,alerts[0]["action"],flush=True)
 
 def main(root):
     assert Path("/run/netns/haczips").exists() and root.resolve().parent==Path("/tmp")
@@ -126,6 +168,7 @@ def main(root):
                         assert not ok and any(a[1]=="blocked" for a in alerts)
                     ok,alerts = measure(root,case,direction,"revoked-new",connect(HOST,bool(i),stack))
                     assert not ok and any(a[1]=="blocked" for a in alerts)
+        udp_matrix(root,compiler,load,hosts)
     finally:
         load(previous)
 

@@ -1,7 +1,7 @@
-name: HACZ Suricata IDS
-version: "0.14.0"
+name: HACZ Suricata IDS / IPS
+version: "0.15.0"
 slug: hacz_suricata
-description: Passive network intrusion detection
+description: Passive IDS with optional administrator-controlled inline IPS
 arch:
   - amd64
 startup: application

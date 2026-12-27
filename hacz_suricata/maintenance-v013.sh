@@ -19,7 +19,7 @@ def read(path):
 guard=runpy.run_path("/storage-guard-v011.py")
 health=runpy.run_path("/storage-health-v011.py")
 status = {
-    "version": "0.14.0",
+    "version": "0.15.0",
     "suricata_version": "7.0.10",
     "mode": "diagnostic",
     "live_capture": False,

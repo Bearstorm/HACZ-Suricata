@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.0 · Unreleased / Nevydané
+
+- Keep manual startup, passive IDS and live capture off by default. Add opt-in inline IPS with verified administration, exclusive engine ownership and recovery checks.
+- Review exact rules, IP + SID exceptions and bidirectional host exemptions with detection. Require fresh confirmation after restart. Validate before reload and restore the previous policy on failure.
+- Add local EVE history, storage and rotation status, policy audit, feed comparison and opt-in HA notifications. The manifest now requests Core API access even when alerts are off.
+- **Upgrade** Back up the add-on and data. Confirm independent management and recovery connectivity before using IPS. Stopping inline capture can interrupt traffic. See DOCS.md.
+
+- Predvolené nastavenie zachováva ručný štart, režim IDS a vypnutý živý zber. Voliteľné IPS overuje správcu, vlastníctvo enginu a stav obnovy.
+- Pravidlá, IP + SID a obojsmerné výnimky IP so zachovaním detekcie vyžadujú potvrdenie. Po reštarte treba aktiváciu potvrdiť znova. Zmena prechádza validáciou a pri chybe sa obnovuje predchádzajúca politika.
+- Pridaná lokálna história EVE, stav úložiska a rotácie, audit, porovnanie feedu a voliteľné upozornenia HA. Manifest žiada prístup k API Core aj pri vypnutých upozorneniach.
+- **Aktualizácia** Zálohujte doplnok aj dáta. Pred IPS overte nezávislú správu a postup obnovy spojenia. Zastavenie inline zberu môže prerušiť prevádzku. Pozrite DOCS.md.
+
 ## 0.14.0
 - Enable TPACKET_V3 for passive capture.
 - Add recent packet statistics, loss ratio, throughput and freshness checks.

@@ -26,6 +26,10 @@ jobs:
           o=c["options"]
           assert c["boot"]=="manual"
           assert o["mode"]=="ids"
+          assert o["ips_notifications"] is False
+          assert o["ips_notify_cooldown_minutes"]==15 and o["ips_notify_hourly_limit"]==6
+          for name in ("run-v013.sh","maintenance-v013.sh","web-v013.py","DOCS.md","CHANGELOG.md"):
+              assert c["version"] in Path(name).read_text(), name
           assert o["live_capture"] is False
           assert o["confirm_inline"] is False
           assert not o["inline_a"] and not o["inline_b"]
