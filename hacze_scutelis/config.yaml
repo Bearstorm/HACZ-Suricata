@@ -14,6 +14,8 @@ privileged:
   - NET_RAW
 ingress: true
 homeassistant_api: true
+hassio_api: true
+hassio_role: default
 ingress_port: 0
 panel_icon: mdi:shield
 panel_title: HACZE SCUTELIS
