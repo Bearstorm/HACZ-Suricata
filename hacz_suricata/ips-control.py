@@ -17,6 +17,11 @@ class Control:
                     "deactivation_available":self._enabled and self._deactivate is not None,
                     "activation_available":self._enabled and self._launch is not None}
 
+    def shutdown(self):
+        """Stop only the engine owned by this controller."""
+        with self._lock:
+            return self._controller.stop()
+
     def execute(self, action):
         """Accept only named actions, never caller-supplied commands or paths."""
         with self._lock:
