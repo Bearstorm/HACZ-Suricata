@@ -17,7 +17,15 @@ def request_reopen(log_dir,reopen=None):
             raise RuntimeError("reopen rejected")
         return
     response=subprocess.run(["suricatasc","-c","reopen-log-files",str(log_dir/"command.sock")],check=True,capture_output=True,timeout=10)
-    reply=json.loads(response.stdout)
+    # suricatasc versions may print a human-readable response rather than JSON.
+    # A successful command is not proof of rotation: tick checks the old inode.
+    raw=response.stdout.decode("utf-8",errors="replace").strip()
+    try:
+        reply=json.loads(raw)
+    except ValueError:
+        if raw=="Success:" or raw.startswith("Success: "):
+            return
+        raise RuntimeError("Unrecognized reopen response")
     if not isinstance(reply,dict) or reply.get("return")!="OK":
         raise RuntimeError("reopen rejected")
 
