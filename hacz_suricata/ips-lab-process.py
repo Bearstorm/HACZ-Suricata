@@ -72,11 +72,39 @@ with (directory/"process.log").open("w") as log:
             assert time.monotonic()<deadline,"Post-rotation EVE not collected"
             time.sleep(.2)
         print("Actual Suricata EVE rotation and continued ingestion verified",flush=True)
+        # Force the EVE budget threshold without filling the host filesystem.
+        assert eve.stat().st_size>0
+        result=history["tick"](directory,state,min_free=0,pressure_limit=1)
+        assert eve.is_symlink() and eve.readlink()==Path("/dev/null"),result
+        saved=directory/"eve.json.pressure"
+        assert saved.is_file()
+        size=saved.stat().st_size
+        blocked=subprocess.run(["ip","netns","exec","haczleft","ping","-c","2","-W","1","198.18.0.2"],timeout=10)
+        assert blocked.returncode==1,"Blocking failed while EVE paused"
+        assert process.status()["state"]=="running"
+        assert saved.stat().st_size==size,"Preserved EVE grew after redirect"
+        result=history["tick"](directory,state,min_free=0,pressure_limit=1)
+        assert not saved.exists(),result
+        assert eve.is_symlink()
         server=["ip","netns","exec","haczright",sys.executable,"-c",'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("198.18.0.2",19001)); s.settimeout(8); data,addr=s.recvfrom(1024); assert data==b"HACZ benign"; s.sendto(data,addr)']
         with subprocess.Popen(server) as receiver:
             time.sleep(1)
             run("ip","netns","exec","haczleft",sys.executable,"-c",'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(5); s.sendto(b"HACZ benign",("198.18.0.2",19001)); assert s.recvfrom(1024)[0]==b"HACZ benign"')
             assert receiver.wait(timeout=10)==0
+        # Benign UDP above must pass while logging is paused. Resume logging
+        # with a healthy simulated budget, then trigger lazy reopen.
+        result=history["tick"](directory,state,min_free=0,pressure_limit=1024**3)
+        assert not eve.is_symlink(),result
+        blocked=subprocess.run(["ip","netns","exec","haczleft","ping","-c","2","-W","1","198.18.0.2"],timeout=10)
+        assert blocked.returncode==1
+        deadline=time.monotonic()+15
+        while True:
+            result=history["tick"](directory,state,min_free=0,pressure_limit=1024**3)
+            if result.get("events",0)>0: break
+            assert time.monotonic()<deadline,("EVE resume failed",result)
+            time.sleep(.2)
+        assert process.status()["state"]=="running"
+        print("EVE pressure pause, blocked and benign traffic, and resume verified",flush=True)
         (directory/"source.rules").write_bytes((directory/"test.rules").read_bytes())
         run(*prefix,sys.executable,"hacz_suricata/ips-emergency.py",str(directory/"source.rules"),config,str(directory/"test.rules"),str(directory/"command.sock"))
         assert process.status()["state"]=="running"
