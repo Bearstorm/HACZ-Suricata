@@ -32,6 +32,9 @@ def ingest(path, events, *, max_rows=10000, retention_days=30, now=None):
                 continue
             if ts<cutoff or ts>now.timestamp()+300:
                 continue
+            for key in ("source_ip","destination_ip"):
+                try: safe[key]=str(ipaddress.ip_address(safe[key]))
+                except ValueError: pass
             raw=json.dumps(safe,sort_keys=True,ensure_ascii=True)
             fingerprint=hashlib.sha256(raw.encode()).hexdigest()
             db.execute("INSERT OR IGNORE INTO history VALUES (?,?,?,?)",(fingerprint,ts,safe["verdict"],raw))
