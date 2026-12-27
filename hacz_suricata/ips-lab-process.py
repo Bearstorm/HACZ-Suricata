@@ -22,8 +22,9 @@ with (directory/"process.log").open("w") as log:
     try:
         process.start_candidate(config,directory/"test.rules",directory,runner=validate_in_namespace,prefix=prefix)
         print("Candidate validated and launched through controller",flush=True)
-        time.sleep(8)
-        assert process.status()["state"]=="running"
+        wait_ready=runpy.run_path(str(Path(__file__).with_name("ips-engine-ready.py")))["wait_ready"]
+        wait_ready(process.status,directory/"command.sock",prefix=prefix)
+        print("IPS engine socket responsiveness verified",flush=True)
         # Closing the parent's descriptor models loss of its lock reference.
         process._owner.release()
         contender=owner_class(lock_path)
