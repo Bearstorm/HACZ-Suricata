@@ -91,6 +91,8 @@ class Control:
                     raise RuntimeError("Start unavailable")
                 if not self.storage_check():
                     raise RuntimeError("Storage prerequisite failed")
+                self._revision=secrets.token_hex(16)
+                self._policy_known=False
                 self._launch()
                 self._approved={}
                 self._policy_known=True
