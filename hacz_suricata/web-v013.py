@@ -247,6 +247,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Unsafe rule snapshot")
             source_text=snapshot.read_text() if snapshot.is_file() else ""
             policy=runpy.run_path("/opt/hacz-ips/ips-rule-policy.py")
+            try:
+                saved=policy["load_approval_draft"](ROOT/"status/ips-approvals.json",source_text)
+                result+=panel["render_saved_approvals"](saved)
+            except (OSError,ValueError,TypeError):
+                result+="<p>Uložené schválenia nedostupné</p>"
             rows=policy["load_reviewed_exceptions"](ROOT/"status/ips-exceptions.json",source_text)
             result+=panel["render_exception_drafts"](rows)
             if status.get("controls_enabled") is True:
