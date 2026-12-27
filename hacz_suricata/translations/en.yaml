@@ -7,7 +7,7 @@ configuration:
     description: "Auto selects the only visible physical card. With several cards enter one of the detected names."
   live_capture:
     name: "Live monitoring"
-    description: "Reserved for future passive capture. Currently diagnostic only."
+    description: "Enable passive IDS capture on the selected interface."
   rule_feed:
     name: "Primary rule source"
     description: "Choose ET Open or ET Pro."
@@ -20,3 +20,24 @@ configuration:
   et_pro_key:
     name: "ET Pro subscription key"
     description: "Required only for ET Pro. Keep private."
+  mode:
+    name: "Operating mode"
+    description: "IDS monitors passively. Inline IPS requires separate administrator confirmation."
+  inline_a:
+    name: "Dedicated IPS port A"
+    description: "First dedicated interface without an IP address."
+  inline_b:
+    name: "Dedicated IPS port B"
+    description: "Second dedicated interface with matching MTU."
+  confirm_inline:
+    name: "Confirm dedicated ports"
+    description: "Stopping inline IPS can interrupt connectivity. Keep independent management access."
+  ips_notifications:
+    name: "IPS notifications"
+    description: "Optional persistent Home Assistant alerts without MQTT."
+  ips_notify_cooldown_minutes:
+    name: "Minimum interval in minutes"
+    description: "Per notification category, from 1 to 1440."
+  ips_notify_hourly_limit:
+    name: "Hourly attempt limit"
+    description: "Total across all categories, from 1 to 60."

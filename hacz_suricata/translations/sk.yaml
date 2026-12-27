@@ -7,7 +7,7 @@ configuration:
     description: "Auto vyberie jedinú viditeľnú fyzickú kartu. Pri viacerých kartách zadaj jeden zo zistených názvov."
   live_capture:
     name: "Živé monitorovanie"
-    description: "Vyhradené pre budúce pasívne zachytávanie. Zatiaľ iba diagnostika."
+    description: "Povoliť pasívny zber IDS na vybranom rozhraní."
   rule_feed:
     name: "Hlavný zdroj pravidiel"
     description: "Vyber ET Open alebo ET Pro."
@@ -20,3 +20,24 @@ configuration:
   et_pro_key:
     name: "Predplatiteľský kľúč ET Pro"
     description: "Potrebný iba pre ET Pro. Uchovávaj v súkromí."
+  mode:
+    name: "Prevádzkový režim"
+    description: "IDS sleduje pasívne. Inline IPS vyžaduje samostatné potvrdenie správcu."
+  inline_a:
+    name: "Vyhradený port IPS A"
+    description: "Prvé vyhradené rozhranie bez IP adresy."
+  inline_b:
+    name: "Vyhradený port IPS B"
+    description: "Druhé vyhradené rozhranie s rovnakým MTU."
+  confirm_inline:
+    name: "Potvrdiť vyhradenie portov"
+    description: "Zastavenie IPS môže prerušiť spojenie. Zachovajte nezávislý prístup na správu."
+  ips_notifications:
+    name: "Upozornenia IPS"
+    description: "Voliteľné trvalé upozornenia Home Assistanta bez MQTT."
+  ips_notify_cooldown_minutes:
+    name: "Minimálny odstup v minútach"
+    description: "Pre každú kategóriu samostatne, od 1 do 1440."
+  ips_notify_hourly_limit:
+    name: "Hodinový limit pokusov"
+    description: "Spolu za všetky kategórie, od 1 do 60."
