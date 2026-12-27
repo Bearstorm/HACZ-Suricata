@@ -28,7 +28,7 @@ def handle(control, *, method, peer, headers, body, expected_csrf, trusted_super
     except (OSError,subprocess.SubprocessError):
         return 503
 
-def handle_approvals(control, *, method, peer, headers, body, expected_csrf, trusted_supervisor=False):
+def handle_approvals(control, *, method, peer, headers, body, expected_csrf, trusted_supervisor=False, require_revision=False):
     """Apply a complete reviewed policy via an authenticated, bounded request."""
     if method!="POST":
         return 405
@@ -41,8 +41,8 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
     if not isinstance(body,bytes) or not 0<len(body)<=16384:
         return 400
     try:
-        fields=parse_qs(body.decode("utf-8"),strict_parsing=True,keep_blank_values=True,max_num_fields=130,errors="strict")
-        if set(fields)-{"csrf","confirm","rule"} or len(fields.get("csrf",[]))!=1 or fields.get("confirm")!=["apply"]:
+        fields=parse_qs(body.decode("utf-8"),strict_parsing=True,keep_blank_values=True,max_num_fields=131,errors="strict")
+        if set(fields)-{"csrf","confirm","rule","revision"} or len(fields.get("csrf",[]))!=1 or fields.get("confirm")!=["apply"]:
             return 400
         if not isinstance(expected_csrf,str) or not expected_csrf or not secrets.compare_digest(fields["csrf"][0].encode(),expected_csrf.encode()):
             return 403
@@ -52,7 +52,13 @@ def handle_approvals(control, *, method, peer, headers, body, expected_csrf, tru
             if not match or int(match[1])>4294967295 or int(match[1]) in approvals:
                 return 400
             approvals[int(match[1])]=match[2]
-        control.apply_approvals(approvals)
+        revision=fields.get("revision",[])
+        if require_revision or revision:
+            if len(revision)!=1 or not re.fullmatch(r"[a-f0-9]{32}",revision[0]):
+                return 400
+            control.apply_approvals(approvals,expected_revision=revision[0])
+        else:
+            control.apply_approvals(approvals)
         return 204
     except PermissionError:
         return 403
