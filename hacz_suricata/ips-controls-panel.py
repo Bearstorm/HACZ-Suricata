@@ -8,6 +8,12 @@ def render(status, principal, csrf, *, enabled=False, deactivate_available=False
         return "<p>IPS status unknown / Stav IPS neznámy</p>"
     state=status["process"].get("state")
     recovery=status["recovery_required"]
+    policy=status.get("policy_state","unknown")
+    approved=status.get("approved_rules")
+    labels={"stopped":"Zastavený","detection":"Detekcia","blocking":"Blokovanie","unknown":"Neznámy"}
+    summary="<p>Stav IPS: "+html.escape(labels.get(policy,"Neznámy"))+"</p>"
+    if isinstance(approved,dict):
+        summary+="<p>Blokovacie pravidlá: "+str(len(approved))+"</p>"
     actions=[]
     if state=="running" and not recovery:
         if deactivate_available is True:
@@ -19,8 +25,8 @@ def render(status, principal, csrf, *, enabled=False, deactivate_available=False
         elif status.get("activation_available") is True:
             actions.append(("start","Aktivovať IPS"))
     if not actions:
-        return "<p>IPS controls unavailable / Ovládanie IPS nedostupné</p>"
-    result=["<p>Deaktivácia pravidiel nie je fyzický bypass.</p>"]
+        return summary+"<p>Ovládanie IPS nedostupné: "+html.escape(str(status.get("readiness_reason","unknown")))+"</p>"
+    result=[summary,"<p>Deaktivácia pravidiel nie je fyzický bypass.</p>"]
     for action,label in actions:
         result.append('<form method="post" action="./ips/action">'
                       '<input type="hidden" name="action" value="'+action+'">'
