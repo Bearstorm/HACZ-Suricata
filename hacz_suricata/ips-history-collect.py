@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 HERE=Path(__file__).parent
 store=runpy.run_path(str(HERE/"ips-history-store.py"))
-def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
+def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576,max_rows=10000,retention_days=30):
     if type(batch_bytes) is not int or not 65537<=batch_bytes<=4194304:
         raise ValueError("Invalid collection budget")
     eve,database,cursor=map(Path,(eve,database,cursor))
@@ -54,7 +54,7 @@ def collect(eve, database, cursor, *, min_free=5*1024**3, batch_bytes=1048576):
             alert=event["alert"]
             events.append({"timestamp":event.get("timestamp",""),"source_ip":event.get("src_ip",""),"destination_ip":event.get("dest_ip",""),"signature":alert.get("signature",""),"signature_id":alert.get("signature_id",""),"severity":alert.get("severity",""),"verdict":{"blocked":"blocked","allowed":"detected"}.get(str(alert.get("action")),"unknown")})
         offset=stream.tell()
-    store["ingest"](database,events)
+    store["ingest"](database,events,max_rows=max_rows,retention_days=retention_days)
     import tempfile
     fd,name=tempfile.mkstemp(prefix=".cursor-",dir=cursor.parent)
     try:
