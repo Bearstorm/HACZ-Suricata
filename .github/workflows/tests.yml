@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: hacz_suricata
+        working-directory: hacze_scutelis
     steps:
       - uses: actions/checkout@v4
       - name: Syntax checks
@@ -24,6 +24,9 @@ jobs:
           from pathlib import Path
           c=yaml.safe_load(Path("config.yaml").read_text())
           o=c["options"]
+          assert c["slug"]==Path.cwd().name=="hacze_scutelis"
+          assert c["name"]==c["panel_title"]=="HACZE SCUTELIS"
+          assert c["url"]==yaml.safe_load(Path("../repository.yaml").read_text())["url"]
           assert c["boot"]=="manual"
           assert o["mode"]=="ids"
           assert o["ips_notifications"] is False
@@ -37,6 +40,8 @@ jobs:
           assert o["rule_feed"]=="et/open"
           assert not o["additional_sources"]
           '
+      - name: Offline MQTT discovery identity
+        run: python3 mqtt-identity-test.py
       - name: Storage tests
         run: python3 storage-v011-test.py
       - name: Collector regression tests
@@ -70,21 +75,21 @@ jobs:
       - name: Ingress HTTP tests without MQTT
         run: python3 web-v013-test.py
       - name: Build add-on image
-        run: docker build -t hacz-suricata:ci .
+        run: docker build -t hacze-scutelis:ci .
       - name: Packaged web without MQTT or external network
         run: |
-          docker run --rm --network none --entrypoint python3 -v "$PWD/web-v013-test.py:/web-v013-test.py:ro" hacz-suricata:ci /web-v013-test.py
+          docker run --rm --network none --entrypoint python3 -v "$PWD/web-v013-test.py:/web-v013-test.py:ro" hacze-scutelis:ci /web-v013-test.py
       - name: Offline Suricata detection test
         run: |
-          docker run --rm --network none --entrypoint /bin/sh hacz-suricata:ci -ec '
+          docker run --rm --network none --entrypoint /bin/sh hacze-scutelis:ci -ec '
             mkdir -p /tmp/selftest
             python3 /selftest.py
-            suricata -c /etc/suricata/suricata.yaml -r /tmp/hacz-test.pcap -S /selftest.rules -l /tmp/selftest
-            grep -q "HACZ IDS SELFTEST" /tmp/selftest/eve.json
+            suricata -c /etc/suricata/suricata.yaml -r /tmp/hacze-scutelis-test.pcap -S /selftest.rules -l /tmp/selftest
+            grep -q "HACZE SCUTELIS IDS SELFTEST" /tmp/selftest/eve.json
           '
       - name: Real free rule feed integration
         run: |
-          docker run --rm --entrypoint python3 hacz-suricata:ci -c '
+          docker run --rm --entrypoint python3 hacze-scutelis:ci -c '
           import runpy, tempfile, subprocess
           from pathlib import Path
           m=runpy.run_path("/rule-sources-v012.py")
@@ -96,11 +101,11 @@ jobs:
                   rules=out/"suricata.rules"
                   assert rules.stat().st_size>10000
                   subprocess.run(["suricata","-T","-c","/etc/suricata/suricata.yaml","-S",str(rules),"-l",str(out)],check=True)
-                  print("HACZ FREE FEED INTEGRATION PASSED", sources, flush=True)
+                  print("HACZE SCUTELIS FREE FEED INTEGRATION PASSED", sources, flush=True)
           '
       - name: Real offline-cache source diagnostics
         run: |
-          docker run --rm --entrypoint python3 hacz-suricata:ci -c '
+          docker run --rm --entrypoint python3 hacze-scutelis:ci -c '
           import runpy, tempfile, subprocess, hashlib
           from pathlib import Path
           m=runpy.run_path("/rule-sources-v013.py")
@@ -116,33 +121,33 @@ jobs:
               assert report["combined"]["active_rules"]>0
               assert not list(root.glob("inventory-*"))
               subprocess.run(["suricata","-T","-c","/etc/suricata/suricata.yaml","-S",str(rules),"-l",str(out)],check=True)
-              print("HACZ REAL CACHE DIAGNOSTICS PASSED", flush=True)
+              print("HACZE SCUTELIS REAL CACHE DIAGNOSTICS PASSED", flush=True)
           '
       - name: Missing license and offline update rollback
         run: |
-          docker run --rm --network none --entrypoint /bin/sh -v "$PWD/update-rollback-v012-test.sh:/tmp/rollback-test.sh:ro" hacz-suricata:ci /tmp/rollback-test.sh
+          docker run --rm --network none --entrypoint /bin/sh -v "$PWD/update-rollback-v012-test.sh:/tmp/rollback-test.sh:ro" hacze-scutelis:ci /tmp/rollback-test.sh
       - name: Version 0.13 update rollback
         run: |
-          docker run --rm --network none --entrypoint /bin/sh -v "$PWD/update-rollback-v013-test.sh:/tmp/rollback-test.sh:ro" hacz-suricata:ci /tmp/rollback-test.sh
+          docker run --rm --network none --entrypoint /bin/sh -v "$PWD/update-rollback-v013-test.sh:/tmp/rollback-test.sh:ro" hacze-scutelis:ci /tmp/rollback-test.sh
       - name: Live AF_PACKET detection on isolated veth
         run: |
-          sudo ip netns add hacz-ci
-          trap 'sudo ip link del haczcap0 2>/dev/null || true; sudo ip netns del hacz-ci 2>/dev/null || true' EXIT
-          sudo ip link add haczcap0 type veth peer name haczpeer0
-          sudo ip link set haczpeer0 netns hacz-ci
-          sudo ip addr add 192.0.2.1/30 dev haczcap0
-          sudo ip link set haczcap0 up
-          sudo ip netns exec hacz-ci ip addr add 192.0.2.2/30 dev haczpeer0
-          sudo ip netns exec hacz-ci ip link set haczpeer0 up
-          mkdir -p "$RUNNER_TEMP/hacz-live"
-          chmod 777 "$RUNNER_TEMP/hacz-live"
-          echo 'alert icmp any any -> any any (msg:"HACZ LIVE CI"; itype:8; sid:9900001; rev:1;)' > "$RUNNER_TEMP/hacz-live/test.rules"
-          docker run -d --name hacz-live-ci --network host --cap-add NET_ADMIN --cap-add NET_RAW -v "$RUNNER_TEMP/hacz-live:/test" --entrypoint suricata hacz-suricata:ci -c /etc/suricata/suricata.yaml -S /test/test.rules -l /test --af-packet=haczcap0 --set af-packet.0.copy-mode=none --set af-packet.0.use-mmap=yes --set af-packet.0.tpacket-v3=yes --set af-packet.1.use-mmap=yes --set af-packet.1.tpacket-v3=yes
-          trap 'docker logs hacz-live-ci 2>&1 || true; docker rm -f hacz-live-ci >/dev/null 2>&1 || true; sudo ip link del haczcap0 2>/dev/null || true; sudo ip netns del hacz-ci 2>/dev/null || true' EXIT
+          sudo ip netns add hacze-scutelis-ci
+          trap 'sudo ip link del scuteliscap0 2>/dev/null || true; sudo ip netns del hacze-scutelis-ci 2>/dev/null || true' EXIT
+          sudo ip link add scuteliscap0 type veth peer name scutelispeer0
+          sudo ip link set scutelispeer0 netns hacze-scutelis-ci
+          sudo ip addr add 192.0.2.1/30 dev scuteliscap0
+          sudo ip link set scuteliscap0 up
+          sudo ip netns exec hacze-scutelis-ci ip addr add 192.0.2.2/30 dev scutelispeer0
+          sudo ip netns exec hacze-scutelis-ci ip link set scutelispeer0 up
+          mkdir -p "$RUNNER_TEMP/hacze-scutelis-live"
+          chmod 777 "$RUNNER_TEMP/hacze-scutelis-live"
+          echo 'alert icmp any any -> any any (msg:"HACZE SCUTELIS LIVE CI"; itype:8; sid:9900001; rev:1;)' > "$RUNNER_TEMP/hacze-scutelis-live/test.rules"
+          docker run -d --name hacze-scutelis-live-ci --network host --cap-add NET_ADMIN --cap-add NET_RAW -v "$RUNNER_TEMP/hacze-scutelis-live:/test" --entrypoint suricata hacze-scutelis:ci -c /etc/suricata/suricata.yaml -S /test/test.rules -l /test --af-packet=scuteliscap0 --set af-packet.0.copy-mode=none --set af-packet.0.use-mmap=yes --set af-packet.0.tpacket-v3=yes --set af-packet.1.use-mmap=yes --set af-packet.1.tpacket-v3=yes
+          trap 'docker logs hacze-scutelis-live-ci 2>&1 || true; docker rm -f hacze-scutelis-live-ci >/dev/null 2>&1 || true; sudo ip link del scuteliscap0 2>/dev/null || true; sudo ip netns del hacze-scutelis-ci 2>/dev/null || true' EXIT
           for i in $(seq 1 30); do
-            sudo ip netns exec hacz-ci ping -c 1 -W 1 192.0.2.1 || true
-            if grep -q 'HACZ LIVE CI' "$RUNNER_TEMP/hacz-live/eve.json" 2>/dev/null; then
-              echo HACZ_LIVE_CAPTURE_TEST_PASSED
+            sudo ip netns exec hacze-scutelis-ci ping -c 1 -W 1 192.0.2.1 || true
+            if grep -q 'HACZE SCUTELIS LIVE CI' "$RUNNER_TEMP/hacze-scutelis-live/eve.json" 2>/dev/null; then
+              echo HACZE_SCUTELIS_LIVE_CAPTURE_TEST_PASSED
               exit 0
             fi
             sleep 2
@@ -150,8 +155,8 @@ jobs:
           exit 1
       - name: Clean startup without rule provider
         run: |
-          mkdir -p "$RUNNER_TEMP/hacz-supervisor"
-          cat > "$RUNNER_TEMP/hacz-supervisor/mock.py" <<'PY'
+          mkdir -p "$RUNNER_TEMP/hacze-scutelis-supervisor"
+          cat > "$RUNNER_TEMP/hacze-scutelis-supervisor/mock.py" <<'PY'
           import http.server, socketserver, os
           class Handler(http.server.BaseHTTPRequestHandler):
               def address_string(self):
@@ -168,22 +173,22 @@ jobs:
           with socketserver.UnixStreamServer("/mock/supervisor.sock", Handler) as server:
               server.serve_forever()
           PY
-          docker run -d --name hacz-supervisor-mock --network none -v "$RUNNER_TEMP/hacz-supervisor:/mock" --entrypoint python3 hacz-suricata:ci /mock/mock.py
-          trap 'docker rm -f hacz-supervisor-mock hacz-offline-start >/dev/null 2>&1 || true' EXIT
+          docker run -d --name hacze-scutelis-supervisor-mock --network none -v "$RUNNER_TEMP/hacze-scutelis-supervisor:/mock" --entrypoint python3 hacze-scutelis:ci /mock/mock.py
+          trap 'docker rm -f hacze-scutelis-supervisor-mock hacze-scutelis-offline-start >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 10); do
-            test ! -S "$RUNNER_TEMP/hacz-supervisor/supervisor.sock" || break
+            test ! -S "$RUNNER_TEMP/hacze-scutelis-supervisor/supervisor.sock" || break
             sleep 1
           done
-          test -S "$RUNNER_TEMP/hacz-supervisor/supervisor.sock"
-          mkdir -p "$RUNNER_TEMP/hacz-fresh-data"
-          docker run --rm --entrypoint python3 -v "$RUNNER_TEMP/hacz-fresh-data:/fresh" -v "$PWD/config.yaml:/config.yaml:ro" hacz-suricata:ci -c 'import json,yaml; from pathlib import Path; Path("/fresh/options.json").write_text(json.dumps(yaml.safe_load(Path("/config.yaml").read_text())["options"]))'
-          docker run -d --name hacz-offline-start --network none -v "$RUNNER_TEMP/hacz-fresh-data:/data" -e SUPERVISOR_TOKEN=ci-test -v "$RUNNER_TEMP/hacz-supervisor:/run/supervisor/api" hacz-suricata:ci
-          trap 'docker logs hacz-offline-start 2>&1 || true; docker rm -f hacz-offline-start hacz-supervisor-mock >/dev/null 2>&1 || true' EXIT
+          test -S "$RUNNER_TEMP/hacze-scutelis-supervisor/supervisor.sock"
+          mkdir -p "$RUNNER_TEMP/hacze-scutelis-fresh-data"
+          docker run --rm --entrypoint python3 -v "$RUNNER_TEMP/hacze-scutelis-fresh-data:/fresh" -v "$PWD/config.yaml:/config.yaml:ro" hacze-scutelis:ci -c 'import json,yaml; from pathlib import Path; Path("/fresh/options.json").write_text(json.dumps(yaml.safe_load(Path("/config.yaml").read_text())["options"]))'
+          docker run -d --name hacze-scutelis-offline-start --network none -v "$RUNNER_TEMP/hacze-scutelis-fresh-data:/data" -e SUPERVISOR_TOKEN=ci-test -v "$RUNNER_TEMP/hacze-scutelis-supervisor:/run/supervisor/api" hacze-scutelis:ci
+          trap 'docker logs hacze-scutelis-offline-start 2>&1 || true; docker rm -f hacze-scutelis-offline-start hacze-scutelis-supervisor-mock >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 30); do
-            test "$(docker inspect -f '{{.State.Running}}' hacz-offline-start)" = true
-            if docker exec hacz-offline-start python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",62099),2); s.close()' && docker logs hacz-offline-start 2>&1 | grep -q 'HACZ RULE UPDATE FAILED'; then
-              docker exec hacz-offline-start python3 -c 'import json; from pathlib import Path; s=json.loads(Path("/data/status/capture.json").read_text()); assert s["live_capture"] is False; assert s["mode"]=="diagnostic"; assert not Path("/data/ips-runtime/command.sock").exists(); assert not Path("/data/rules/suricata.rules").exists()'
-              echo HACZ_OFFLINE_START_PASSED
+            test "$(docker inspect -f '{{.State.Running}}' hacze-scutelis-offline-start)" = true
+            if docker exec hacze-scutelis-offline-start python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",62099),2); s.close()' && docker logs hacze-scutelis-offline-start 2>&1 | grep -q 'HACZE SCUTELIS RULE UPDATE FAILED'; then
+              docker exec hacze-scutelis-offline-start python3 -c 'import json; from pathlib import Path; s=json.loads(Path("/data/status/capture.json").read_text()); assert s["live_capture"] is False; assert s["mode"]=="diagnostic"; assert not Path("/data/ips-runtime/command.sock").exists(); assert not Path("/data/rules/suricata.rules").exists()'
+              echo HACZE_SCUTELIS_OFFLINE_START_PASSED
               exit 0
             fi
             sleep 2

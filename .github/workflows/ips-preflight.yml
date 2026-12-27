@@ -8,56 +8,56 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 hacz_suricata/ips-preflight-test.py
-      - run: python3 hacz_suricata/ips-inline-config-test.py
-      - run: python3 hacz_suricata/ips-rule-policy-test.py
-      - run: python3 hacz_suricata/ips-rule-stage-test.py
-      - run: python3 hacz_suricata/ips-inventory-test.py
-      - run: python3 hacz_suricata/ips-emergency-test.py
-      - run: python3 hacz_suricata/ips-runtime-test.py
-      - run: python3 hacz_suricata/ips-process-test.py
-      - run: python3 hacz_suricata/ips-start-validation-test.py
-      - run: python3 hacz_suricata/ips-owner-test.py
-      - run: python3 hacz_suricata/ips-engine-ready-test.py
-      - run: python3 hacz_suricata/ips-control-test.py
-      - run: python3 hacz_suricata/ips-http-auth-test.py
-      - run: python3 hacz_suricata/ips-ingress-auth-test.py
-      - run: python3 hacz_suricata/ips-http-dispatch-test.py
-      - run: python3 hacz_suricata/ips-http-adapter-test.py
-      - run: python3 hacz_suricata/ips-http-integration-test.py
-      - run: python3 hacz_suricata/ips-controls-panel-test.py
-      - run: python3 hacz_suricata/ips-history-test.py
-      - run: python3 hacz_suricata/ips-notifications-test.py
-      - run: python3 hacz_suricata/ips-history-store-test.py
-      - run: python3 hacz_suricata/ips-history-panel-test.py
-      - run: python3 hacz_suricata/ips-history-collect-test.py
-      - run: python3 hacz_suricata/ips-launch-plan-test.py
+      - run: python3 hacze_scutelis/ips-preflight-test.py
+      - run: python3 hacze_scutelis/ips-inline-config-test.py
+      - run: python3 hacze_scutelis/ips-rule-policy-test.py
+      - run: python3 hacze_scutelis/ips-rule-stage-test.py
+      - run: python3 hacze_scutelis/ips-inventory-test.py
+      - run: python3 hacze_scutelis/ips-emergency-test.py
+      - run: python3 hacze_scutelis/ips-runtime-test.py
+      - run: python3 hacze_scutelis/ips-process-test.py
+      - run: python3 hacze_scutelis/ips-start-validation-test.py
+      - run: python3 hacze_scutelis/ips-owner-test.py
+      - run: python3 hacze_scutelis/ips-engine-ready-test.py
+      - run: python3 hacze_scutelis/ips-control-test.py
+      - run: python3 hacze_scutelis/ips-http-auth-test.py
+      - run: python3 hacze_scutelis/ips-ingress-auth-test.py
+      - run: python3 hacze_scutelis/ips-http-dispatch-test.py
+      - run: python3 hacze_scutelis/ips-http-adapter-test.py
+      - run: python3 hacze_scutelis/ips-http-integration-test.py
+      - run: python3 hacze_scutelis/ips-controls-panel-test.py
+      - run: python3 hacze_scutelis/ips-history-test.py
+      - run: python3 hacze_scutelis/ips-notifications-test.py
+      - run: python3 hacze_scutelis/ips-history-store-test.py
+      - run: python3 hacze_scutelis/ips-history-panel-test.py
+      - run: python3 hacze_scutelis/ips-history-collect-test.py
+      - run: python3 hacze_scutelis/ips-launch-plan-test.py
   inline-lab:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: |
-          docker build -t hacz-ips-lab hacz_suricata
-          docker run --rm --privileged -v "$PWD:/work:ro" -w /work --entrypoint /bin/sh hacz-ips-lab -c 'apt-get update && apt-get install -y python3-yaml iproute2 ethtool iputils-arping iputils-ping && suricata -V && sh hacz_suricata/ips-lab.sh'
+          docker build -t hacze-scutelis-ips-lab hacze_scutelis
+          docker run --rm --privileged -v "$PWD:/work:ro" -w /work --entrypoint /bin/sh hacze-scutelis-ips-lab -c 'apt-get update && apt-get install -y python3-yaml iproute2 ethtool iputils-arping iputils-ping && suricata -V && sh hacze_scutelis/ips-lab.sh'
   public-feed:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: |
-          docker build -t hacz-ips-feed hacz_suricata
-          docker run --rm -v "$PWD:/work:ro" -w /work --entrypoint /bin/sh hacz-ips-feed hacz_suricata/ips-feed-test.sh
+          docker build -t hacze-scutelis-ips-feed hacze_scutelis
+          docker run --rm -v "$PWD:/work:ro" -w /work --entrypoint /bin/sh hacze-scutelis-ips-feed hacze_scutelis/ips-feed-test.sh
   public-feed-diagnostics:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: |
-          docker build -t hacz-ips-feed-diagnostics hacz_suricata
-          docker run --rm -v "$PWD:/work:ro" --entrypoint python3 hacz-ips-feed-diagnostics /work/hacz_suricata/ips-feed-diagnostic.py
+          docker build -t hacze-scutelis-ips-feed-diagnostics hacze_scutelis
+          docker run --rm -v "$PWD:/work:ro" --entrypoint python3 hacze-scutelis-ips-feed-diagnostics /work/hacze_scutelis/ips-feed-diagnostic.py
   web-panel:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: |
-          docker build -t hacz-ips-web hacz_suricata
-          docker run --rm -v "$PWD:/work:ro" --entrypoint python3 hacz-ips-web /work/hacz_suricata/ips-web-test.py
-          docker run --rm -v "$PWD:/work:ro" --entrypoint python3 hacz-ips-web /work/hacz_suricata/ips-full-config-test.py
+          docker build -t hacze-scutelis-ips-web hacze_scutelis
+          docker run --rm -v "$PWD:/work:ro" --entrypoint python3 hacze-scutelis-ips-web /work/hacze_scutelis/ips-web-test.py
+          docker run --rm -v "$PWD:/work:ro" --entrypoint python3 hacze-scutelis-ips-web /work/hacze_scutelis/ips-full-config-test.py

@@ -1,4 +1,4 @@
-# HACZ Suricata IDS 0.13.0 — rule source diagnostics
+# Historical IDS notes · 0.13.0 — rule source diagnostics
 
 ## Configuration
 Existing 0.12.0 options and defaults are unchanged. ET Open and ET Pro are mutually exclusive. Optional free sources: oisf/trafficid, abuse.ch/sslbl-blacklist, abuse.ch/feodotracker. ET Pro requires a private subscription and remains unverified with a real key. Never publish credentials or paid rules.
@@ -17,7 +17,7 @@ Performance metrics: wall-clock seconds for download and diagnostics (excluding 
 Diagnostic mode only. No live capture, host networking, inline blocking, or camera/network configuration changes. Existing 1 GiB log limit, 2 GiB database limit and free-space guard remain. Before live monitoring, separately verify capture architecture, permissions, mirror configuration, sustained resource load and rollback. Validate 0.13.0 in Home Assistant before proceeding. No live capture capability is claimed for this version.
 
 ## Standalone interface and optional MQTT
-Open HACZ Suricata from the Home Assistant sidebar using Ingress. No public port or separate MQTT login is required. MQTT is optional; the local web interface and rule updater do not depend on it. The web UI supports automatic browser language (English fallback), English and Slovak. Explicit language preferences are persisted; MQTT entity labels use the preference at process startup and English in automatic mode. HA's native add-on configuration translations follow HA's own language.
+Open HACZE SCUTELIS from the Home Assistant sidebar using Ingress. No public port or separate MQTT login is required. MQTT is optional; the local web interface and rule updater do not depend on it. The web UI supports automatic browser language (English fallback), English and Slovak. Explicit language preferences are persisted; MQTT entity labels use the preference at process startup and English in automatic mode. HA's native add-on configuration translations follow HA's own language.
 
 The interface selector lists physical Ethernet interfaces visible to the container. A single visible interface is selected automatically in auto mode; multiple interfaces require a choice. A one-card warning explains reduced network visibility. The existing isolated container may not see physical host cards; no live capture is possible until capture architecture is separately implemented and verified.
 

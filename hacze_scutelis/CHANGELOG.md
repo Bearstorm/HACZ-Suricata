@@ -1,0 +1,50 @@
+# HACZE SCUTELIS · Changelog
+
+## 0.15.0 · Unreleased / Nevydané
+
+- Keep manual startup, passive IDS and live capture off by default. Add opt-in inline IPS with verified administration, exclusive engine ownership and recovery checks.
+- Review exact rules, IP + SID exceptions and bidirectional host exemptions with detection. Require fresh confirmation after restart. Validate before reload and restore the previous policy on failure.
+- Add local EVE history, storage and rotation status, policy audit, feed comparison and opt-in HA notifications. The manifest now requests Core API access even when alerts are off.
+- **Clean install** Back up 0.14.0 before manual removal. The new slug `hacze_scutelis` has independent data and MQTT identifiers. No migration. Confirm independent management and recovery connectivity before using IPS. Stopping inline capture can interrupt traffic. See DOCS.md.
+
+- Predvolené nastavenie zachováva ručný štart, režim IDS a vypnutý živý zber. Voliteľné IPS overuje správcu, vlastníctvo enginu a stav obnovy.
+- Pravidlá, IP + SID a obojsmerné výnimky IP so zachovaním detekcie vyžadujú potvrdenie. Po reštarte treba aktiváciu potvrdiť znova. Zmena prechádza validáciou a pri chybe sa obnovuje predchádzajúca politika.
+- Pridaná lokálna história EVE, stav úložiska a rotácie, audit, porovnanie feedu a voliteľné upozornenia HA. Manifest žiada prístup k API Core aj pri vypnutých upozorneniach.
+- **Čistá inštalácia** Pred ručným odinštalovaním zálohujte 0.14.0. Nová aplikácia `hacze_scutelis` má samostatné dáta a MQTT identifikátory bez migrácie. Pred IPS overte nezávislú správu a postup obnovy spojenia. Zastavenie inline zberu môže prerušiť prevádzku. Pozrite DOCS.md.
+
+---
+
+Predecessor history / História pôvodnej aplikácie
+
+## 0.14.0
+- Enable TPACKET_V3 for passive capture.
+- Add recent packet statistics, loss ratio, throughput and freshness checks.
+- Display severity counts and last 50 collected alerts from read-only SQLite.
+- Warn in dashboard at 1% packet loss; no active blocking.
+
+## 0.13.3
+- Add persistent automatic (browser), light and dark appearance selection.
+- Style panels, tables and native form controls in both color schemes.
+- Automatic mode follows browser color preference, not the independent HA profile theme.
+
+## 0.13.2
+- Use Supervisor-assigned dynamic Ingress port to avoid fixed port conflicts.
+
+## 0.13.1
+- Start diagnostic services before fetching rules on clean installations.
+- Retry failed downloads without exiting the app.
+- Report sanitized download stage and error category.
+- Require successful offline selftest before live capture.
+
+## 0.13.0
+- Added passive live AF_PACKET capture with explicit opt-in, physical interface discovery and persistent selection.
+- Added link and storage guards, capture process supervision and fresh status reporting.
+- Added Ingress web UI in English and Slovak, automatic browser language and optional MQTT.
+- Added configurable rule feeds and source-level diagnostics, validated updates and performance metrics.
+- Retained local alert collection, SQLite storage and offline detection self-test.
+- Added CI tests for live detection on isolated virtual Ethernet and stale capture state.
+- Live monitoring defaults to off. No IPS blocking or automatic switch configuration.
+- HAOS deployment verification is still required.
+
+## 0.12.0
+- Diagnostic deployment baseline with rule updates, local alert collection, storage protection and MQTT status.

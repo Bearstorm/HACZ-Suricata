@@ -1,0 +1,675 @@
+"""Local HA ingress dashboard. No direct external port or capture control."""
+import html
+import http.client
+import socket
+import subprocess
+import json
+import os
+import runpy
+import secrets
+import signal
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+ROOT = Path("/data")
+HERE = Path(__file__).parent
+preflight = runpy.run_path(str(HERE / "live-preflight-v013.py"))
+Selection = runpy.run_path(str(HERE / "interface-selection-v013.py"))["Selection"]
+TOKEN = secrets.token_urlsafe(32)
+feeds = runpy.run_path(str(HERE / "feed-settings-v013.py"))
+validate_feeds = runpy.run_path(str(HERE / "rule-sources-v013.py"))["options"]
+resolve_language = runpy.run_path(str(HERE / "language-v013.py"))["resolve"]
+
+def load(path):
+    try:
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+def changed_sids(before,after):
+    if not isinstance(before,dict) or not isinstance(after,dict):
+        return None
+    if "unknown" in (before["policy_state"],after["policy_state"]):
+        return None
+    a,b=(s.get("approved_rules") or {} for s in (before,after))
+    changed={sid for sid in a.keys()|b.keys() if a.get(sid)!=b.get(sid)}
+    def keys(status):
+        return {(r["sid"],r["ip"],r["reason"]) for r in status.get("active_exceptions") or []}
+    for sid,_,_ in keys(before)^keys(after):
+        changed.update(a.keys()|b.keys() if sid is None else [sid])
+    return sorted(changed)
+
+def diagnostics(root,status):
+    import hashlib
+    import shutil
+    def digest(path):
+        if path.is_symlink() or not path.is_file() or path.stat().st_size>128*1024**2:
+            raise ValueError()
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream,"sha256").hexdigest()
+    unknown="Neznáme / Unknown"
+    comparison=unknown
+    if status["process"]["state"]=="running":
+        try:
+            comparison=("Zhodné / Same" if digest(root/"rules/suricata.rules")==digest(root/"ips-runtime/source.rules")
+                        else "Rozdielne / Different")
+        except (OSError,ValueError):
+            pass
+    history=load(root/"ips-history/health.json")
+    if not isinstance(history,dict) or type(history.get("time")) not in (int,float) or not 0<=time.time()-history["time"]<=90:
+        history={}
+    try:
+        free=shutil.disk_usage(root).free//1048576
+    except OSError:
+        free=unknown
+    info=load(root/"status/status.json")
+    attempt=load(root/"update/attempt.json")
+    outcomes={"validation_failed":"Validácia zlyhala / Validation failed",
+              "rolled_back":"Reload zlyhal, návrat potvrdený / Reload failed, rollback confirmed",
+              "rollback_failed":"Návrat nepotvrdený / Rollback failed",
+              "unknown":"Stav nepotvrdený / Unconfirmed","applied":"Aplikovaná / Applied",
+              "started":"Spustená detekcia / Detection started","start_failed":"Štart zlyhal / Start failed",
+              "deactivated":"Blokovanie vypnuté / Blocking off","idle":"Bez zmeny / Idle"}
+    rows=[("Proces / Engine",status["process"]["state"]),("Exit",status["process"].get("exit_code")),
+          ("Politika / Policy",status.get("policy_state",unknown)),
+          ("Posledná operácia / Last operation",outcomes.get(status.get("policy_outcome"),unknown)),
+          ("Posledné uloženie / Last save",status.get("last_save",unknown)),
+          ("Aktívne SID / Active SIDs",", ".join(map(str,sorted(status["approved_rules"]))) or "—" if isinstance(status.get("approved_rules"),dict) else unknown),
+          ("Voľné MiB / Free MiB",free),("História a rotácia / History and rotation",history.get("state",unknown)),
+          ("Zápis pozastavený / Logging paused",history.get("paused",unknown)),
+          ("Pokus o aktualizáciu / Update attempt",str(attempt.get("state",unknown))+" "+str(attempt.get("time",""))),
+          ("Posledná úspešná aktualizácia / Last successful update",info.get("last_rule_update") or unknown),
+          ("Feed a aktívna snímka / Feed vs active snapshot",comparison)]
+    return "<h3>Diagnostika IPS / IPS diagnostics</h3><table>"+"".join(
+        "<tr><th>"+label+"</th><td>"+html.escape(str(value if value is not None else "—"))+"</td></tr>"
+        for label,value in rows)+"</table>"
+
+def audit_ips(root, actor, action, result, before=None, after=None):
+    """Bounded local audit, never block emergency actions on storage errors."""
+    import datetime
+    import stat
+    import shutil
+    path=Path(root)/"status/ips-audit.jsonl"
+    try:
+        if shutil.disk_usage(root).free<5*1024**3:
+            return False
+        path.parent.mkdir(parents=True,exist_ok=True)
+        record={"time":datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "actor":actor,"action":action,"result":result,
+                "before":before.get("policy_state") if isinstance(before,dict) else before,
+                "after":after.get("policy_state") if isinstance(after,dict) else after,
+                "changed_sids":changed_sids(before,after),
+                "outcome":after.get("policy_outcome") if isinstance(after,dict) and before.get("policy_revision")!=after.get("policy_revision") else None}
+        raw=(json.dumps(record,ensure_ascii=True,separators=(",",":"))+"\n").encode()
+        if len(raw)>4096:
+            return False
+        fd=os.open(path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+        try:
+            info=os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                return False
+            if info.st_size+len(raw)>1024*1024:
+                os.close(fd)
+                fd=None
+                os.replace(path,path.with_suffix(".previous"))
+                fd=os.open(path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+            os.write(fd,raw)
+        finally:
+            if fd is not None:
+                os.close(fd)
+        return True
+    except OSError:
+        return False
+
+def audit_view(root):
+    path=Path(root)/"status/ips-audit.jsonl"
+    rows=[]
+    for item in (path,path.with_suffix(".previous")):
+        try:
+            if item.is_symlink() or not item.is_file() or item.stat().st_size>1024*1024:
+                continue
+            for line in reversed(item.read_text().splitlines()):
+                try:
+                    row=json.loads(line)
+                    if isinstance(row,dict):
+                        rows.append(row)
+                except ValueError:
+                    continue
+                if len(rows)>=50:
+                    break
+        except (OSError,UnicodeError):
+            continue
+        if len(rows)>=50:
+            break
+    e=lambda value:html.escape(str(value),quote=True)
+    return "<h3>Audit IPS</h3><p>Posledných 50 zásahov / Last 50 actions</p><table><tr><th>Time</th><th>Admin ID</th><th>Action</th><th>HTTP</th><th>Pred / Before</th><th>Po / After</th><th>SID Δ</th><th>Výsledok / Outcome</th></tr>"+"".join("<tr>"+"".join("<td>"+e(row.get(k,""))+"</td>" for k in ("time","actor","action","result","before","after","changed_sids","outcome"))+"</tr>" for row in rows)+"</table>"
+
+def settings(accept_language=""):
+    opts = feeds["effective"](ROOT / "options.json")
+    lang = Selection(ROOT / "status/language", opts.get("language", "auto")).read()
+    opts["language_preference"] = lang if lang in ("auto", "en", "sk") else "auto"
+    opts["language"] = resolve_language(opts["language_preference"], accept_language)
+    sel = Selection(ROOT / "status/interface-selection", opts.get("capture_interface", "auto"))
+    return opts, sel
+
+def ips_panel(t, e, reader=None):
+    try:
+        if reader is None:
+            reader = runpy.run_path("/opt/hacze_scutelis/ips/ips-inventory.py")["inventory"]
+        inventory = reader()
+        rows = "".join("<tr><td>"+e(name)+"</td><td>"+e(item["mtu"])+"</td><td>"+e(t("Unverified","Neoverené"))+"</td></tr>" for name,item in sorted(inventory.items()) if item["physical"])
+        if not rows:
+            return "<p>"+t("No physical interfaces","Žiadne fyzické rozhrania")+"</p>"
+        return "<table><tr><th>"+t("Interface","Rozhranie")+"</th><th>MTU</th><th>"+t("IPS approval","Schválenie IPS")+"</th></tr>"+rows+"</table>"
+    except subprocess.TimeoutExpired:
+        reason=t("Inventory timed out","Časový limit diagnostiky")
+    except subprocess.CalledProcessError:
+        reason=t("Network query failed","Zlyhal sieťový dotaz")
+    except OSError:
+        reason=t("Inventory files unavailable","Diagnostické súbory nedostupné")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        reason=t("Invalid inventory data","Neplatné diagnostické údaje")
+    return "<p>"+e(reason)+"</p>"
+
+def ips_runtime_panel(t,e,reader=None):
+    """Read-only readiness, never expose options or enable activation."""
+    try:
+        if reader is None:
+            readiness=runpy.run_path("/opt/hacze_scutelis/ips/ips-runtime.py")["readiness"]
+            reader=lambda: readiness(load(ROOT / "options.json"))
+        state=reader()
+        reason=state.get("reason","unknown")
+        if not isinstance(reason,str):
+            reason="unknown"
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError,subprocess.SubprocessError):
+        reason="unknown"
+    return ("<p>"+e(t("IPS activation unavailable","Aktivácia IPS nedostupná"))+
+            " — "+e(reason)+"</p><p>"+e(t("Stopping inline capture can interrupt network traffic. Rule deactivation is not physical bypass.","Zastavenie inline zberu môže prerušiť sieťovú prevádzku. Deaktivácia pravidiel nie je fyzický bypass."))+"</p>")
+
+def ips_history_view(query="", root=None):
+    try:
+        if len(query)>1024:
+            raise ValueError("query too long")
+        fields=parse_qs(query,keep_blank_values=True,strict_parsing=True,max_num_fields=6) if query else {}
+        allowed={"verdict","ip","since","until","severity","signature_id"}
+        if set(fields)-allowed or any(len(v)!=1 for v in fields.values()):
+            raise ValueError("invalid filters")
+        args={k:v[0] for k,v in fields.items() if v[0]}
+        for k in ("severity","signature_id"):
+            if k in args: args[k]=int(args[k])
+        render=runpy.run_path("/opt/hacze_scutelis/ips/ips-history-panel.py")["render"]
+        return render((ROOT if root is None else Path(root)) / "ips-history/history.sqlite",**args)
+    except (OSError,ValueError,TypeError):
+        return "<p>IPS history unavailable / História IPS nedostupná</p>"
+
+def page(accept_language="",history_query="",controls_html=""):
+    opts, sel = settings(accept_language)
+    sk = opts["language"] == "sk"
+    theme = Selection(ROOT / "status/theme", "auto").read()
+    if theme not in ("auto", "light", "dark"):
+        theme = "auto"
+    def t(en, slovak):
+        return slovak if sk else en
+    def e(value):
+        return html.escape(str(value if value is not None else "—"), quote=True)
+    ips_html = ips_panel(t,e) + (controls_html or ips_runtime_panel(t,e))
+    history_form = '<form method="get" action="./#ips-history"><label>Verdict / Výsledok<select name="verdict"><option value="all">All / Všetky</option><option value="blocked">Blocked / Zablokované</option><option value="detected">Detected / Detekované</option><option value="unknown">Unknown / Neznáme</option></select></label><label>IP<input name="ip" maxlength="64"></label><label>From / Od (ISO 8601)<input name="since" maxlength="40"></label><label>Until / Do (ISO 8601)<input name="until" maxlength="40"></label><label>Severity / Závažnosť<input type="number" name="severity" min="1" max="4"></label><label>SID<input type="number" name="signature_id" min="1" max="4294967295"></label><button type="submit">Filter / Filtrovať</button></form>'
+    ips_history_html=history_form+ips_history_view(history_query)
+    net = preflight["check"](dict(opts, capture_interface=sel.read()))
+    status = load(ROOT / "status/status.json")
+    capture = runpy.run_path(str(HERE / "capture-status-v013.py"))["read"](ROOT)
+    metrics = runpy.run_path(str(HERE / "capture-metrics-v014.py"))["read"](ROOT, capture["live_capture"])
+    events = load(ROOT / "events/status.json")
+    rules = runpy.run_path(str(HERE / "rule-status-v013.py"))["RuleStatus"]().read(ROOT / "rules")
+    choices = sel.choices(net["interfaces"])
+    if sel.read() not in choices:
+        choices.append(sel.read())
+    options = "".join('<option value="'+e(c)+'"'+(" selected" if c==sel.read() else "")+'>'+e(t("Automatic","Automaticky") if c=="auto" else c)+'</option>' for c in choices)
+    primary = "".join('<option value="'+e(v)+'"'+(" selected" if opts.get("rule_feed","et/open")==v else "")+'>'+e(v)+'</option>' for v in ("et/open","et/pro"))
+    extras = "".join('<label><input type="checkbox" name="extra" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
+    interval = opts.get("update_interval_hours",24)
+    feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
+    rows = [(t("Version","Verzia"), status.get("version","0.15.0")),
+            (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
+            (t("Active card","Aktívna karta"), capture.get("active_interface")),
+            (t("Capture status","Stav zberu"), capture["capture_reason"]),
+            (t("Selected card","Vybraná karta"), net["selected"]),
+            (t("Packet statistics","Štatistiky paketov"), metrics["status"]),
+            (t("Kernel packets (current run)","Pakety jadra (aktuálny beh)"), metrics.get("packets")),
+            (t("Kernel drops","Stratené pakety"), metrics.get("drops")),
+            (t("Drop ratio (%)","Strata paketov (%)"), metrics.get("drop_percent")),
+            (t("Packets per second","Pakety za sekundu"), metrics.get("packets_per_second")),
+            (t("Decoded traffic (Mbit/s)","Dekódovaná prevádzka (Mbit/s)"), metrics.get("decoded_mbps")),
+            (t("Capture quality","Kvalita zberu"), t("Elevated packet loss","Zvýšená strata paketov") if (metrics.get("drop_percent") or 0) >= 1 else t("Below 1% loss","Strata pod 1 %") if metrics.get("drop_percent") is not None else None),
+            (t("Last sample","Posledná vzorka"), metrics.get("timestamp")),
+            (t("Rule diagnostics","Diagnostika pravidiel"), rules["rule_report_status"]),
+            (t("Unique rules","Unikátne pravidlá"), rules["unique_rule_ids"]),
+            (t("Total alerts","Incidenty celkom"), events.get("alerts_total")),
+            (t("High severity","Vysoká závažnosť"), events.get("alerts_high")),
+            (t("Medium severity","Stredná závažnosť"), events.get("alerts_medium")),
+            (t("Low severity","Nízka závažnosť"), events.get("alerts_low")),
+            (t("Last alert","Posledný incident"), events.get("last_alert")),
+            (t("MQTT integration","Integrácia MQTT"), t("Optional","Voliteľná"))]
+    history = runpy.run_path(str(HERE / "alert-history-v014.py"))["read"](ROOT)
+    headings = [t("Time","Čas"),t("Severity","Závažnosť"),t("Signature","Pravidlo"),"SID",t("Source IP","Zdrojová IP"),t("Destination IP","Cieľová IP")]
+    if history is None:
+        history_html = '<p>'+t("History unavailable","História nedostupná")+'</p>'
+    elif not history:
+        history_html = '<p>'+t("No recorded alerts","Žiadne zaznamenané incidenty")+'</p>'
+    else:
+        history_html = '<div style="overflow-x:auto"><table><thead><tr>'+''.join('<th>'+e(v)+'</th>' for v in headings)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+e(v)+'</td>' for v in row)+'</tr>' for row in history)+'</tbody></table></div>'
+    table = "".join("<tr><th>"+e(k)+"</th><td>"+e(v)+"</td></tr>" for k,v in rows)
+    return ('<!doctype html><html data-theme="'+theme+'" lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>HACZE SCUTELIS</title><style>:root{color-scheme:light;--bg:#f4f6f8;--panel:#fff;--fg:#243447;--line:#cbd5e1;--input:#fff}html[data-theme=dark]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}@media(prefers-color-scheme:dark){html[data-theme=auto]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}}body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:var(--fg);background:var(--bg)}section{background:var(--panel);padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}td{overflow-wrap:anywhere}.brand{background:#101d30;color:#fff;padding:14px 18px;border-radius:8px}.brand h1{margin:0;color:#fff;letter-spacing:.04em}.brand span,.brand small{color:#a6c4df}.brand small{display:block;font-size:.92rem;margin-top:4px}</style>'
+            '<header class="brand"><h1><span>HACZE</span> SCUTELIS</h1>Intelligent Network Defense<small>'+t("Your Network. Your Shield.","Tvoja sieť. Tvoj štít.")+'</small></header><nav><a style="color:inherit" href="#status">'+t("Status","Stav")+'</a> · <a style="color:inherit" href="#history">'+t("Alerts","Incidenty")+'</a> · <a style="color:inherit" href="#ips">IPS</a> · <a style="color:inherit" href="#ips-history">'+t("IPS history","História IPS")+'</a></nav><section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
+            '<input type="hidden" name="token" value="'+TOKEN+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
+            '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
+            '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
+            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section><section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("IPS control","Ovládanie IPS")+'</h2><p>'+t("Inline activation requires verified interfaces, administrator authorization and explicit confirmation.","Aktivácia inline IPS vyžaduje overené rozhrania, oprávnenie administrátora a výslovné potvrdenie.")+'</p>'+ips_html+'</section><section id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></html>')
+
+class Handler(BaseHTTPRequestHandler):
+    # Authorization remains closed unless the reviewed Supervisor is verified.
+    ips_preview_key = secrets.token_bytes(32)
+    ips_control = None
+    ips_trusted_supervisor = False
+    def ips_context(self):
+        if self.ips_control is None or self.ips_trusted_supervisor is not True:
+            return None, ""
+        identity = runpy.run_path("/opt/hacze_scutelis/ips/ips-ingress-auth.py")["principal"](
+            self.client_address[0], self.headers, trusted_supervisor=True)
+        if not identity or identity.get("admin") is not True:
+            return None, ""
+        import hmac
+        token = hmac.new(TOKEN.encode(), ("ips:"+identity["id"]).encode(), "sha256").hexdigest()
+        return identity, token
+    def ips_controls(self, rule_query=""):
+        identity, token = self.ips_context()
+        if not identity:
+            return ""
+        status = self.ips_control.status()
+        panel=runpy.run_path("/opt/hacze_scutelis/ips/ips-controls-panel.py")
+        result=panel["render"](status, identity, token, enabled=status.get("controls_enabled") is True,
+            deactivate_available=status.get("deactivation_available") is True)
+        if status["process"]["state"]=="running" and isinstance(status.get("approved_rules"),dict):
+            try:
+                source=ROOT/"ips-runtime/source.rules"
+                if source.stat().st_size>128*1024**2:
+                    raise ValueError("Rule snapshot too large")
+                catalog=runpy.run_path("/opt/hacze_scutelis/ips/ips-rule-policy.py")["catalog"]
+                result+=panel["render_catalog"](catalog(source.read_text(),rule_query),status["approved_rules"],token,rule_query,revision=status["policy_revision"])
+            except (OSError,ValueError,TypeError):
+                result+="<p>Rule catalog unavailable / Katalóg pravidiel nedostupný</p>"
+        result+=diagnostics(ROOT,status)
+        result+=panel["render_scoped"](status,token)
+        try:
+            snapshot=ROOT/"ips-runtime/source.rules"
+            if snapshot.is_symlink() or (snapshot.exists() and snapshot.stat().st_size>128*1024**2):
+                raise ValueError("Unsafe rule snapshot")
+            source_text=snapshot.read_text() if snapshot.is_file() else ""
+            policy=runpy.run_path("/opt/hacze_scutelis/ips/ips-rule-policy.py")
+            try:
+                saved=policy["load_approval_draft"](ROOT/"status/ips-approvals.json",source_text)
+                result+=panel["render_saved_approvals"](saved, status.get("approved_rules") if status.get("controls_enabled") is True and not status.get("recovery_required") else None, token, status.get("policy_revision"))
+            except (OSError,ValueError,TypeError):
+                result+="<p>Uložené schválenia nedostupné</p>"
+            rows=policy["load_reviewed_exceptions"](ROOT/"status/ips-exceptions.json",source_text)
+            result+=panel["render_exception_drafts"](rows)
+            if status.get("controls_enabled") is True:
+                result+=panel["render_exception_forms"](rows,token)
+        except (OSError,ValueError,TypeError):
+            result+="<p>Výnimky nedostupné / Exception drafts unavailable</p>"
+        return result+audit_view(ROOT)
+    def exception_draft_post(self):
+        identity, token = self.ips_context()
+        if not identity or self.ips_control.status().get("controls_enabled") is not True:
+            return self.send(403,"Forbidden")
+        action="exception_draft"
+        code=400
+        try:
+            if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type()!="application/x-www-form-urlencoded":
+                return self.send(415,"Unsupported content type")
+            lengths=self.headers.get_all("Content-Length",[])
+            if len(lengths)!=1 or self.headers.get("Transfer-Encoding") is not None or not lengths[0].isascii() or not lengths[0].isdigit():
+                raise ValueError("Invalid length")
+            size=int(lengths[0])
+            if not 0<size<=4096:
+                raise ValueError("Invalid length")
+            body=self.rfile.read(size)
+            if len(body)!=size:
+                raise ValueError("Incomplete body")
+            form=parse_qs(body.decode("utf-8"),keep_blank_values=True,strict_parsing=True,max_num_fields=7)
+            if set(form)!={"csrf","action","kind","ip","sid","reason","confirm"} or any(len(v)!=1 for v in form.values()):
+                raise ValueError("Invalid fields")
+            fields={k:v[0] for k,v in form.items()}
+            if not secrets.compare_digest(fields["csrf"].encode(),token.encode()):
+                return self.send(403,"Forbidden")
+            if fields["action"] not in ("add","remove") or fields["confirm"]!="draft":
+                raise ValueError("Confirmation required")
+            action="exception_draft_"+fields["action"]
+            if fields["kind"] not in ("rule_ip","bypass_ip"):
+                raise ValueError("Invalid kind")
+            raw_sid=fields["sid"]
+            if fields["kind"]=="rule_ip":
+                if not raw_sid.isascii() or not raw_sid.isdigit() or len(raw_sid)>10 or not 1<=int(raw_sid)<=4294967295:
+                    raise ValueError("Invalid SID")
+                sid=int(raw_sid)
+            else:
+                if raw_sid:
+                    raise ValueError("Unexpected SID")
+                sid=None
+            import shutil
+            if shutil.disk_usage(ROOT).free<5*1024**3:
+                raise OSError("Storage limit")
+            snapshot=ROOT/"ips-runtime/source.rules"
+            if snapshot.is_symlink() or (snapshot.exists() and snapshot.stat().st_size>128*1024**2):
+                raise ValueError("Unsafe snapshot")
+            source=snapshot.read_text() if snapshot.is_file() else ""
+            policy=runpy.run_path("/opt/hacze_scutelis/ips/ips-rule-policy.py")
+            path=ROOT/"status/ips-exceptions.json"
+            if fields["action"]=="add":
+                policy["add_saved_exception"](path,source,{"kind":fields["kind"],"ip":fields["ip"],"sid":sid,"reason":fields["reason"]})
+            else:
+                policy["remove_saved_exception"](path,source,fields["kind"],fields["ip"],sid)
+            code=204
+        except (ValueError,TypeError):
+            code=400
+        except OSError:
+            code=503
+        if not audit_ips(ROOT,identity["id"],action,code):
+            print("IPS exception draft audit unavailable",flush=True)
+        if code!=204:
+            return self.send(code,"Exception draft rejected")
+        self.send_response(303)
+        self.send_header("Location","../#ips-exceptions")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Length","0")
+        self.end_headers()
+
+    def ips_post(self, approvals=False, preview=False, scoped=False, host=False):
+        identity, token = self.ips_context()
+        if not identity:
+            return self.send(403,"Forbidden")
+        try:
+            lengths=self.headers.get_all("Content-Length",[])
+            if len(lengths)!=1 or self.headers.get("Transfer-Encoding") is not None:
+                raise ValueError()
+            if not lengths[0].isascii() or not lengths[0].isdigit():
+                raise ValueError()
+            size=int(lengths[0])
+            if not 0<size<=(16384 if approvals or preview else 1024):
+                raise ValueError()
+            body=self.rfile.read(size)
+            if len(body)!=size:
+                raise ValueError()
+        except (ValueError,OSError):
+            return self.send(400,"Invalid request")
+        adapter=runpy.run_path("/opt/hacze_scutelis/ips/ips-http-adapter.py")
+        if scoped:
+            if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type()!="application/x-www-form-urlencoded":
+                return self.send(415,"Unsupported content type")
+            before=self.ips_control.status()
+            try:
+                fields=parse_qs(body.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=4,errors="strict")
+                required={"csrf","revision"} if preview else {"csrf","revision","seal","confirm"}
+                if set(fields)!=required or any(len(v)!=1 for v in fields.values()):
+                    raise ValueError()
+                if not token or not secrets.compare_digest(fields["csrf"][0].encode(),token.encode()):
+                    raise PermissionError()
+                revision=fields["revision"][0]
+                if len(revision)!=32 or any(c not in "0123456789abcdef" for c in revision):
+                    raise ValueError()
+                args=dict(source=ROOT/"ips-runtime/source.rules",saved=ROOT/"status/ips-exceptions.json",revision=revision,host=host)
+                if preview:
+                    current,desired=adapter["scoped_preview"](self.ips_control,**args)
+                    seal=adapter["scoped_seal"](self.ips_preview_key,token,revision,desired,host)
+                    panel=runpy.run_path("/opt/hacze_scutelis/ips/ips-controls-panel.py")
+                    if host:
+                        status=self.ips_control.status()
+                        if status["policy_revision"]!=revision:
+                            raise RuntimeError()
+                        content=panel["render_host_preview"](current,desired,token,revision,seal,status["approved_rules"])
+                    else:
+                        content=panel["render_scoped_preview"](current,desired,token,revision,seal)
+                    return self.send(200,"<!doctype html><meta charset=utf-8>"+content)
+                if fields["confirm"]!=["apply-host" if host else "apply-scoped"]:
+                    raise ValueError()
+                adapter["scoped_confirm"](self.ips_control,**args,csrf=token,seal=fields["seal"][0],key=self.ips_preview_key)
+                code=204
+            except PermissionError:
+                code=403
+            except (ValueError,TypeError):
+                code=400
+            except RuntimeError:
+                code=409
+            except (OSError,subprocess.SubprocessError):
+                code=503
+            if preview:
+                return self.send(code,"Náhľad nie je dostupný. Skontrolujte schválenia SID a obnovte stránku.")
+            return self.ips_result(identity,"apply_host" if host else "apply_scoped",code,before,"../#ips-exceptions")
+        if preview:
+            try:
+                current,desired,revision=adapter["preview"](self.ips_control,peer=self.client_address[0],
+                    headers=self.headers,body=body,expected_csrf=token,trusted_supervisor=True,
+                    source=ROOT/"ips-runtime/source.rules")
+                seal=adapter["policy_seal"](self.ips_preview_key,token,revision,desired)
+                panel=runpy.run_path("/opt/hacze_scutelis/ips/ips-controls-panel.py")
+                return self.send(200,"<!doctype html><html><meta charset='utf-8'><body>"+panel["render_preview"](current,desired,token,revision,seal)+"</body></html>")
+            except PermissionError:
+                return self.send(403,"Forbidden")
+            except (ValueError,UnicodeError):
+                return self.send(400,"Invalid preview")
+            except RuntimeError:
+                return self.send(409,"Policy changed; reload and review again")
+            except OSError:
+                return self.send(503,"Rule snapshot unavailable")
+        before=self.ips_control.status()
+        code=adapter["handle_approvals" if approvals else "handle"](
+            self.ips_control, method="POST", peer=self.client_address[0],
+            headers=self.headers, body=body, expected_csrf=token, trusted_supervisor=True,
+            **({"require_revision":True,"require_seal":True,"seal_key":self.ips_preview_key} if approvals else {}))
+        action="apply_policy" if approvals else "control"
+        if not approvals:
+            try:
+                value=parse_qs(body.decode("utf-8"),max_num_fields=3).get("action",[""])[0]
+                if value in ("start","stop","deactivate","acknowledge"):
+                    action=value
+            except (ValueError,UnicodeError):
+                pass
+        return self.ips_result(identity,action,code,before,"../#ips")
+
+    def ips_result(self,identity,action,code,before,location):
+        after=self.ips_control.status()
+        if not audit_ips(ROOT,identity["id"],action,code,before,after):
+            print("IPS audit unavailable",flush=True)
+        if code==204:
+            self.send_response(303)
+            self.send_header("Location",location)
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Content-Length","0")
+            self.end_headers()
+        else:
+            self.send(code,"IPS action rejected")
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(10)
+    def allowed(self):
+        return self.client_address[0] == "172.30.32.2"
+    def send(self, code, body):
+        raw = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type","text/html; charset=utf-8")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
+        self.send_header("Content-Length",str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if not self.allowed():
+            self.send(403,"Forbidden")
+            self.close_connection=True
+            return False
+        return True
+    def do_GET(self):
+        if not self.allowed():
+            return self.send(403,"Forbidden")
+        if len(self.path)>2048:
+            return self.send(400,"Invalid request")
+        try:
+            target=urlsplit(self.path)
+            if target.path!="/" or target.netloc or target.scheme:
+                return self.send(404,"Not found")
+            query=parse_qs(target.query,keep_blank_values=True,max_num_fields=6)
+            if "rule_search" in query:
+                if set(query)!={"rule_search"} or len(query["rule_search"])!=1 or len(query["rule_search"][0])>128:
+                    return self.send(400,"Invalid search")
+                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(query["rule_search"][0])))
+            else:
+                self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls()))
+        except (OSError, ValueError, TypeError, KeyError):
+            self.send(503,"Configuration unavailable / Konfigurácia nedostupná")
+    def do_POST(self):
+        if not self.allowed():
+            return self.send(403,"Forbidden")
+        if self.path in ("/ips/host-preview","/ips/host-confirm"):
+            return self.ips_post(scoped=True,host=True,preview=self.path=="/ips/host-preview")
+        if self.path in ("/ips/scoped-preview","/ips/scoped-confirm"):
+            return self.ips_post(scoped=True,preview=self.path=="/ips/scoped-preview")
+        if self.path == "/ips/exception-drafts":
+            return self.exception_draft_post()
+        if self.path == "/ips/action":
+            return self.ips_post()
+        if self.path == "/ips/preview":
+            return self.ips_post(preview=True)
+        if self.path == "/ips/approvals":
+            return self.ips_post(approvals=True)
+        if self.path != "/":
+            return self.send(404,"Not found")
+        try:
+            if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                return self.send(415,"Unsupported content type")
+            lengths=self.headers.get_all("Content-Length",[])
+            if len(lengths)!=1 or self.headers.get("Transfer-Encoding") is not None or not lengths[0].isascii() or not lengths[0].isdigit():
+                return self.send(400,"Invalid request")
+            n = int(lengths[0])
+            if not 0 < n <= 2048:
+                return self.send(400,"Invalid request")
+            body=self.rfile.read(n)
+            if len(body)!=n:
+                return self.send(400,"Invalid request")
+            form = parse_qs(body.decode("utf-8"), max_num_fields=12)
+            if set(form) - {"token","language","interface","feed","extra","interval","theme"} or any(len(v)!=1 for k,v in form.items() if k!="extra"):
+                return self.send(400,"Invalid fields")
+            if not secrets.compare_digest(form.get("token",[""])[0],TOKEN):
+                return self.send(403,"Forbidden")
+            opts, sel = settings()
+            lang = form.get("language",[""])[0]
+            card = form.get("interface",[""])[0]
+            theme = form.get("theme",[Selection(ROOT / "status/theme","auto").read()])[0]
+            if theme not in ("auto","light","dark"):
+                return self.send(400,"Invalid theme")
+            cards = preflight["check"](opts)["interfaces"]
+            if lang not in ("auto","en","sk") or (card not in sel.choices(cards) and card != sel.read()):
+                return self.send(400,"Invalid selection")
+            values = {"rule_feed": form.get("feed",[""])[0], "additional_sources": form.get("extra",[]), "update_interval_hours": int(form.get("interval",[""])[0])}
+            validate_feeds(dict(opts, **values))
+            feeds["save"](ROOT / "options.json", values, validate_feeds)
+            if card != sel.read() and not sel.save(card,cards):
+                return self.send(400,"Invalid interface")
+            Selection(ROOT / "status/language","auto").save(lang,["en","sk"])
+            Selection(ROOT / "status/theme","auto").save(theme,["light","dark"])
+            self.send_response(303)
+            self.send_header("Location","./")
+            self.end_headers()
+        except (ValueError, OSError, UnicodeError):
+            self.send(400,"Unable to save")
+    def log_message(self, format, *args):
+        pass
+
+class SupervisorHTTP(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect("/run/supervisor/api/supervisor.sock")
+
+def ingress_port():
+    connection = SupervisorHTTP("supervisor", timeout=10)
+    try:
+        connection.request("GET", "/addons/self/info", headers={"Authorization": "Bearer " + os.environ["SUPERVISOR_TOKEN"]})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise RuntimeError("Supervisor ingress API unavailable")
+        port = json.load(response)["data"]["ingress_port"]
+        if type(port) is not int or not 62000 <= port <= 65500:
+            raise ValueError("Invalid dynamic ingress port")
+        return port
+    finally:
+        connection.close()
+
+# Minimum stable Supervisor release supporting the reviewed identity contract.
+def supported_supervisor_version(value):
+    import re
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,4}",value):
+        return False
+    year,month,patch=map(int,value.split("."))
+    return 1<=month<=12 and (year,month,patch)>=(2026,12,2)
+
+def verified_supervisor(connection_factory=SupervisorHTTP):
+    connection=None
+    try:
+        connection=connection_factory("supervisor",timeout=10)
+        connection.request("GET","/supervisor/info",headers={"Authorization":"Bearer "+os.environ["SUPERVISOR_TOKEN"]})
+        response=connection.getresponse()
+        return response.status==200 and supported_supervisor_version(json.load(response)["data"]["version"])
+    except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException,AttributeError):
+        return False
+    finally:
+        if connection is not None:
+            connection.close()
+
+if __name__ == "__main__":
+    port = ingress_port()
+    trusted=verified_supervisor()
+    Handler.ips_control = runpy.run_path("/opt/hacze_scutelis/ips/ips-runtime.py")["addon_control"](ROOT, enabled=trusted)
+    Handler.ips_trusted_supervisor = trusted
+    options=load(ROOT/"options.json")
+    if trusted and options.get("ips_notifications") is True:
+        try:
+            runpy.run_path("/opt/hacze_scutelis/ips/ips-notifications.py")["start"](
+                ROOT,Handler.ips_control,options,SupervisorHTTP,os.getenv("SUPERVISOR_TOKEN"),
+                runpy.run_path("/storage-guard-v011.py")["storage_status"])
+        except (OSError,ValueError,RuntimeError,TypeError,KeyError):
+            print("IPS notifications unavailable",flush=True)
+    print("IPS authorization: "+("verified Supervisor" if trusted else "locked; Supervisor not verified"),flush=True)
+    server = HTTPServer(("0.0.0.0", port), Handler)
+    print(f"HACZE SCUTELIS INGRESS PORT {port}", flush=True)
+    server.timeout = 2
+    running = True
+    import time
+    next_storage_check=0
+    def shutdown(*_):
+        global running
+        running = False
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+    try:
+        while running:
+            server.handle_request()
+            now=time.monotonic()
+            if now>=next_storage_check:
+                next_storage_check=now+15
+                if Handler.ips_control.status()["process"]["state"]=="running":
+                    Handler.ips_control.storage_check()
+            if os.environ.get("HACZE_SCUTELIS_HEARTBEAT"):
+                Path(os.environ["HACZE_SCUTELIS_HEARTBEAT"]).write_text("alive")
+    finally:
+        try:
+            Handler.ips_control.shutdown()
+        finally:
+            server.server_close()

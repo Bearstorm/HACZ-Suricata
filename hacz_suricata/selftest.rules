@@ -1,1 +1,0 @@
-alert udp any any -> any 9999 (msg:"HACZ IDS SELFTEST"; content:"HACZ_SURICATA_SELFTEST"; sid:1000001; rev:1;)

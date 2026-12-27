@@ -1,12 +1,24 @@
-# HACZ Suricata IDS / IPS
+# HACZE SCUTELIS
 
-Passive network intrusion detection for Home Assistant OS (amd64). HACZ Suricata observes traffic on a selected physical Ethernet interface, applies Suricata detection rules, stores security alerts locally and exposes status through Home Assistant Ingress and optional MQTT.
+**Intelligent Network Defense**
+Your Network. Your Shield. · Tvoja sieť. Tvoj štít.
+
+HACZE · hacze.com | SCUTELIS · scutelis.com
+
+SCUTELIS uses the Suricata security engine. This independent project has no official affiliation with its developers.
+SCUTELIS využíva bezpečnostný engine Suricata. Ide o nezávislý projekt bez oficiálneho partnerstva s jeho vývojármi.
+
+**Clean installation / Čistá inštalácia**
+Back up the previous application before manually uninstalling it. Install SCUTELIS as a separate application. No settings, history or policies are imported.
+Pred ručným odinštalovaním pôvodnej aplikácie si vytvorte zálohu. SCUTELIS nainštalujte samostatne. Nastavenia, história a politiky sa neprenášajú.
+
+Passive network intrusion detection for Home Assistant OS (amd64). HACZE SCUTELIS observes traffic on a selected physical Ethernet interface, applies Suricata detection rules, stores security alerts locally and exposes status through Home Assistant Ingress and optional MQTT.
 
 ## 0.15.0 · Unreleased / Nevydané
 
-This branch adds an optional inline IPS for two dedicated interfaces. It starts with detection only. Blocking requires administrator review and confirmation. **Stopping an inline engine can interrupt connectivity.** Read the [installation and recovery guide](hacz_suricata/DOCS.md) and [technical notes](docs/ips-015.md) first.
+This branch adds an optional inline IPS for two dedicated interfaces. It starts with detection only. Blocking requires administrator review and confirmation. **Stopping an inline engine can interrupt connectivity.** Read the [installation and recovery guide](hacze_scutelis/DOCS.md) and [technical notes](docs/ips-015.md) first.
 
-Táto vetva pridáva voliteľný režim IPS pre dve vyhradené rozhrania. Blokovanie vyžaduje kontrolu a potvrdenie správcom. **Zastavenie inline enginu môže prerušiť spojenie.** Najprv si prečítajte [inštaláciu a obnovu](hacz_suricata/DOCS.md) a [technické poznámky](docs/ips-015.md).
+Táto vetva pridáva voliteľný režim IPS pre dve vyhradené rozhrania. Blokovanie vyžaduje kontrolu a potvrdenie správcom. **Zastavenie inline enginu môže prerušiť spojenie.** Najprv si prečítajte [inštaláciu a obnovu](hacze_scutelis/DOCS.md) a [technické poznámky](docs/ips-015.md).
 
 ## Passive IDS features
 
@@ -25,8 +37,8 @@ Táto vetva pridáva voliteľný režim IPS pre dve vyhradené rozhrania. Blokov
 
 A single network card normally sees only traffic delivered to that host and broadcast/multicast traffic. For broader visibility, use an appropriately configured mirror/SPAN port. Passive IDS does not forward or block packets. The app does not configure switches. It requires host networking and NET_ADMIN/NET_RAW capabilities for capture. Review these permissions before enabling. The live capture process status alone does not establish packet visibility; verify counters and alerts.
 
-CI covers image build, rule updates, offline and isolated live capture, and dashboard regression tests. Version 0.13.3 was verified on HAOS; 0.15.0 requires separate HAOS verification. See [app documentation](hacz_suricata/DOCS.md) and [changelog](hacz_suricata/CHANGELOG.md).
+CI covers image build, rule updates, offline and isolated live capture, and dashboard regression tests. SCUTELIS 0.15.0 requires separate HAOS verification. See [app documentation](hacze_scutelis/DOCS.md) and [changelog](hacze_scutelis/CHANGELOG.md).
 
 ## Licensing
 
-New original HACZ material is subject to the [HACZ Free Use License](LICENSE). Previously MIT-licensed material remains under its original grant ([MIT notice](LICENSE-MIT)); third-party licenses remain unchanged. Private non-commercial use is free. Other uses of newly covered material require written permission from Bearstorm, subject to the license exceptions. No commercial rule subscription is included.
+New original HACZE material is subject to the [HACZE Free Use License](LICENSE). Previously MIT-licensed material remains under its original grant ([MIT notice](LICENSE-MIT)); third-party licenses remain unchanged. Private non-commercial use is free. Other uses of newly covered material require written permission from Bearstorm, subject to the license exceptions. No commercial rule subscription is included.

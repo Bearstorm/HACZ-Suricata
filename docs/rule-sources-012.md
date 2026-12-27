@@ -1,4 +1,4 @@
-# HACZ Suricata IDS 0.12.0 — release candidate
+# Historical IDS notes · 0.12.0 — release candidate
 
 ## Configuration
 
