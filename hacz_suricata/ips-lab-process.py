@@ -38,6 +38,44 @@ with (directory/"process.log").open("w") as log:
         run("ip","netns","exec","haczleft","arping","-c","2","-w","4","-I","left0","198.18.0.2")
         blocked=subprocess.run(["ip","netns","exec","haczleft","ping","-c","2","-W","1","198.18.0.2"],timeout=10)
         assert blocked.returncode==1,"Expected ICMP packet loss"
+        # Exercise the production collector and actual command socket while
+        # the isolated engine is still running.
+        history=runpy.run_path("/opt/hacz-ips/ips-history-service.py")
+        state=directory/"rotation-test"
+        eve=directory/"eve.json"
+        pending=directory/"eve.json.pending"
+        deadline=time.monotonic()+15
+        while not eve.exists() or eve.stat().st_size==0:
+            assert time.monotonic()<deadline,"EVE not flushed"
+            time.sleep(.2)
+        def reopen():
+            import json
+            response=subprocess.check_output([*prefix,"suricatasc","-c","reopen-log-files",str(directory/"command.sock")],timeout=10)
+            return json.loads(response).get("return")=="OK"
+        result=history["tick"](directory,state,min_free=0,rotate_bytes=1,reopen=reopen)
+        assert result["state"]=="rotation_pending",result
+        deadline=time.monotonic()+15
+        while pending.exists():
+            result=history["tick"](directory,state,min_free=0,reopen=reopen)
+            assert result["state"] in ("ok","rotation_pending","rotation_draining"),result
+            assert time.monotonic()<deadline,"Old EVE inode not drained"
+            time.sleep(.2)
+        assert eve.is_file(),"New EVE file missing"
+        store=runpy.run_path("/opt/hacz-ips/ips-history-store.py")
+        assert store["read"](state/"history.sqlite","blocked",signature_id=990001)
+        # Generate another blocked event after reopening, and preserve the
+        # existing outer lab assertions against the current EVE file.
+        blocked=subprocess.run(["ip","netns","exec","haczleft","ping","-c","2","-W","1","198.18.0.2"],timeout=10)
+        assert blocked.returncode==1
+        deadline=time.monotonic()+15
+        while True:
+            result=history["tick"](directory,state,min_free=0)
+            assert result["state"]=="ok",result
+            if result["events"]>0:
+                break
+            assert time.monotonic()<deadline,"Post-rotation EVE not collected"
+            time.sleep(.2)
+        print("Actual Suricata EVE rotation and continued ingestion verified",flush=True)
         server=["ip","netns","exec","haczright",sys.executable,"-c",'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("198.18.0.2",19001)); s.settimeout(8); data,addr=s.recvfrom(1024); assert data==b"HACZ benign"; s.sendto(data,addr)']
         with subprocess.Popen(server) as receiver:
             time.sleep(1)
