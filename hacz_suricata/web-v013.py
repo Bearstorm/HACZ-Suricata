@@ -241,6 +241,7 @@ class Handler(BaseHTTPRequestHandler):
                 result+=panel["render_catalog"](catalog(source.read_text(),rule_query),status["approved_rules"],token,rule_query,revision=status["policy_revision"])
             except (OSError,ValueError,TypeError):
                 result+="<p>Rule catalog unavailable / Katalóg pravidiel nedostupný</p>"
+        result+=panel["render_scoped"](status,token)
         try:
             snapshot=ROOT/"ips-runtime/source.rules"
             if snapshot.is_symlink() or (snapshot.exists() and snapshot.stat().st_size>128*1024**2):
@@ -325,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length","0")
         self.end_headers()
 
-    def ips_post(self, approvals=False, preview=False):
+    def ips_post(self, approvals=False, preview=False, scoped=False):
         identity, token = self.ips_context()
         if not identity:
             return self.send(403,"Forbidden")
@@ -344,6 +345,42 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,OSError):
             return self.send(400,"Invalid request")
         adapter=runpy.run_path("/opt/hacz-ips/ips-http-adapter.py")
+        if scoped:
+            if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type()!="application/x-www-form-urlencoded":
+                return self.send(415,"Unsupported content type")
+            before=self.ips_control.status().get("policy_state")
+            try:
+                fields=parse_qs(body.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=4,errors="strict")
+                required={"csrf","revision"} if preview else {"csrf","revision","seal","confirm"}
+                if set(fields)!=required or any(len(v)!=1 for v in fields.values()):
+                    raise ValueError()
+                if not token or not secrets.compare_digest(fields["csrf"][0].encode(),token.encode()):
+                    raise PermissionError()
+                revision=fields["revision"][0]
+                if len(revision)!=32 or any(c not in "0123456789abcdef" for c in revision):
+                    raise ValueError()
+                args=dict(source=ROOT/"ips-runtime/source.rules",saved=ROOT/"status/ips-exceptions.json",revision=revision)
+                if preview:
+                    current,desired=adapter["scoped_preview"](self.ips_control,**args)
+                    seal=adapter["scoped_seal"](self.ips_preview_key,token,revision,desired)
+                    panel=runpy.run_path("/opt/hacz-ips/ips-controls-panel.py")
+                    content=panel["render_scoped_preview"](current,desired,token,revision,seal)
+                    return self.send(200,"<!doctype html><meta charset=utf-8>"+content)
+                if fields["confirm"]!=["apply-scoped"]:
+                    raise ValueError()
+                adapter["scoped_confirm"](self.ips_control,**args,csrf=token,seal=fields["seal"][0],key=self.ips_preview_key)
+                code=204
+            except PermissionError:
+                code=403
+            except (ValueError,TypeError):
+                code=400
+            except RuntimeError:
+                code=409
+            except (OSError,subprocess.SubprocessError):
+                code=503
+            if preview:
+                return self.send(code,"Náhľad nie je dostupný. Skontrolujte schválenia SID a obnovte stránku.")
+            return self.ips_result(identity,"apply_scoped",code,before,"../#ips-exceptions")
         if preview:
             try:
                 current,desired,revision=adapter["preview"](self.ips_control,peer=self.client_address[0],
@@ -373,12 +410,15 @@ class Handler(BaseHTTPRequestHandler):
                     action=value
             except (ValueError,UnicodeError):
                 pass
+        return self.ips_result(identity,action,code,before,"../#ips")
+
+    def ips_result(self,identity,action,code,before,location):
         after=self.ips_control.status().get("policy_state")
         if not audit_ips(ROOT,identity["id"],action,code,before,after):
             print("IPS audit unavailable",flush=True)
         if code==204:
             self.send_response(303)
-            self.send_header("Location","../#ips")
+            self.send_header("Location",location)
             self.send_header("Cache-Control","no-store")
             self.send_header("Content-Length","0")
             self.end_headers()
@@ -429,6 +469,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.send(403,"Forbidden")
+        if self.path in ("/ips/scoped-preview","/ips/scoped-confirm"):
+            return self.ips_post(scoped=True,preview=self.path=="/ips/scoped-preview")
         if self.path == "/ips/exception-drafts":
             return self.exception_draft_post()
         if self.path == "/ips/action":

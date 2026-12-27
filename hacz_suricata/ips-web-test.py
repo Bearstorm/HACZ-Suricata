@@ -194,6 +194,69 @@ class HandlerTests(unittest.TestCase):
         h.rfile=io.BytesIO(body)
         h.do_POST()
 
+    def test_scoped_http_review_and_confirmation(self):
+        import re
+        from unittest.mock import Mock,patch
+        from urllib.parse import urlencode
+        h=self.handler
+        policy=runpy.run_path("/opt/hacz-ips/ips-rule-policy.py")
+        scoped=Mock(return_value=[])
+        self.engine.status.return_value={"state":"stopped"}
+        def launch():
+            self.engine.status.return_value={"state":"running"}
+        control=type(self.control)(self.engine,enabled=True,launch=launch,
+            approve=Mock(return_value=[]),approve_exceptions=scoped)
+        h.ips_control=control
+        control.execute("start")
+        rule='alert tcp any any -> any any (msg:"test"; sid:123; rev:1;)'
+        approvals={123:policy["fingerprint"](rule)}
+        control.apply_approvals(approvals)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(h.ips_post.__globals__,ROOT=Path(tmp)):
+            root=Path(tmp)
+            (root/"ips-runtime").mkdir()
+            (root/"status").mkdir()
+            (root/"ips-runtime/source.rules").write_text(rule+"\n")
+            saved=root/"status/ips-exceptions.json"
+            entry=dict(kind="rule_ip",ip="192.0.2.1",sid=123,reason="<test>")
+            save=policy["save_reviewed_exceptions"]
+            save(saved,rule,[entry])
+            self.assertIn("./ips/scoped-preview",h.ips_controls())
+            def review():
+                h.path="/ips/scoped-preview"
+                form=dict(csrf=h.ips_context()[1],revision=control.status()["policy_revision"])
+                self.submit(urlencode(form).encode())
+                code,page=h.send.call_args.args
+                self.assertEqual(code,200)
+                self.assertIn("&lt;test&gt;",page)
+                h.path="/ips/scoped-confirm"
+                return dict(form,seal=re.search('name="seal" value="([^"]+)"',page)[1])
+            def reject(form,status):
+                h.send.reset_mock()
+                self.submit(urlencode(form).encode())
+                self.assertEqual(h.send.call_args.args[0],status)
+            form=review()
+            reject(form,400)
+            form["confirm"]="apply-scoped"
+            reject(dict(form,csrf="other"),403)
+            reject(dict(form,revision="0"*32),409)
+            h.ips_trusted_supervisor=False
+            reject(form,403)
+            h.ips_trusted_supervisor=True
+            save(saved,rule,[dict(entry,reason="changed")])
+            reject(form,403)
+            scoped.assert_not_called()
+            save(saved,rule,[entry])
+            self.submit(urlencode(form).encode())
+            h.send_response.assert_called_once_with(303)
+            scoped.assert_called_once_with(approvals,exceptions=[dict(entry,fingerprint=approvals[123])])
+            reject(form,409)
+            save(saved,rule,[])
+            clear=review()
+            self.assertEqual(scoped.call_count,1)
+            self.submit(urlencode(dict(clear,confirm="apply-scoped")).encode())
+            scoped.assert_called_with(approvals,exceptions=[])
+            self.assertEqual(control.status()["active_exceptions"],[])
+
     def test_default_disabled(self):
         self.handler.ips_trusted_supervisor=False
         self.assertEqual(self.handler.ips_controls(),"")

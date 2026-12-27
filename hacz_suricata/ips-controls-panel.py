@@ -138,3 +138,37 @@ def render_saved_approvals(rows, active=None, csrf=None, revision=None):
                 out.append('<label><input type="checkbox" name="change" value="'+e(value)+'"> Obnoviť SID '+e(row["sid"])+'</label>')
             out.append("<button>Skontrolovať obnovenie schválení</button></form>")
     return "".join(out)
+
+def scoped_list(rows):
+    if not rows:
+        return "<p>Žiadne výnimky IP + SID</p>"
+    return "<ul>"+"".join(
+        "<li>"+html.escape(row["ip"])+" / SID "+str(int(row["sid"]))+" — "+
+        html.escape(row["reason"])+" <code>"+html.escape(row["fingerprint"])+"</code></li>"
+        for row in rows)+"</ul>"
+
+def render_scoped(status, csrf):
+    active=status.get("active_exceptions")
+    if active is None:
+        return "<p>Aktívne výnimky IP + SID nie sú dostupné.</p>"
+    out="<h3>Aktívne výnimky IP + SID</h3>"+scoped_list(active)
+    if (status.get("controls_enabled") is True and not status.get("recovery_required")
+            and status["process"]["state"]=="running" and isinstance(status.get("approved_rules"),dict)):
+        out+=('<form method="post" action="./ips/scoped-preview">'
+              '<input type="hidden" name="csrf" value="'+html.escape(csrf)+'">'
+              '<input type="hidden" name="revision" value="'+html.escape(status["policy_revision"])+'">'
+              '<button>Skontrolovať zmeny výnimiek IP + SID</button></form>')
+    return out
+
+def render_scoped_preview(current, desired, csrf, revision, seal):
+    out=('<h2>Náhľad výnimiek IP + SID</h2><p>Bypass IP zostáva neaktívny.</p>'
+         '<h3>Teraz</h3>'+scoped_list(current)+'<h3>Po potvrdení</h3>'+scoped_list(desired))
+    if current!=desired:
+        label="Nahradiť všetky aktívne výnimky IP + SID" if desired else "Odstrániť všetky aktívne výnimky IP + SID"
+        out+='<form method="post" action="./scoped-confirm">'
+        for name,value in (("csrf",csrf),("revision",revision),("seal",seal)):
+            out+='<input type="hidden" name="'+name+'" value="'+html.escape(value)+'">'
+        out+='<label><input required type="checkbox" name="confirm" value="apply-scoped"> '+label+'</label><button>Potvrdiť zmenu</button></form>'
+    else:
+        out+="<p>Bez zmien</p>"
+    return out+'<a href="../#ips-exceptions">Späť bez zmeny</a>'
