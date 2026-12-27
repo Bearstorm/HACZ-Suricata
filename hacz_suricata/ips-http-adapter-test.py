@@ -33,6 +33,11 @@ class AdapterTests(unittest.TestCase):
         self.headers.replace_header("Content-Type","application/json")
         self.assertEqual(self.call(),415)
         self.control.execute.assert_not_called()
+    def test_duplicate_content_type(self):
+        self.headers["Content-Type"]="application/json"
+        self.assertEqual(self.call(),415)
+        self.control.execute.assert_not_called()
+
     def test_controller_errors(self):
         for error,status in ((PermissionError(),403),(RuntimeError(),409),(OSError(),503)):
             self.control.execute.side_effect=error
@@ -43,6 +48,11 @@ class AdapterTests(unittest.TestCase):
         args=dict(method="POST",peer="172.30.32.2",headers=self.headers,body=b"confirm=apply&csrf=test&rule="+rule,expected_csrf="test",trusted_supervisor=True)
         for changes,status in (({"trusted_supervisor":False},403),({"peer":"127.0.0.1"},403),({"body":b"confirm=apply&csrf=wrong"},403),({"body":args["body"]+b"&rule="+rule},400),({"body":b"confirm=apply&csrf=test&rule=123:bad"},400)):
             self.assertEqual(handle_approvals(self.control,**dict(args,**changes)),status)
+        self.assertEqual(handle_approvals(self.control,**dict(args,body=b"confirm=apply&csrf=test&rule=4294967296:"+b"a"*64)),400)
+        self.headers["Content-Type"]="application/json"
+        self.assertEqual(handle_approvals(self.control,**args),415)
+        del self.headers["Content-Type"]
+        self.headers["Content-Type"]="application/x-www-form-urlencoded"
         self.control.apply_approvals.assert_not_called()
         self.assertEqual(handle_approvals(self.control,**args),204)
         self.control.apply_approvals.assert_called_once_with({123:"a"*64})
