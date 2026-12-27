@@ -14,6 +14,12 @@ def render(status, principal, csrf, *, enabled=False, deactivate_available=False
     summary="<p>Stav IPS: "+html.escape(labels.get(policy,"Neznámy"))+"</p>"
     if isinstance(approved,dict):
         summary+="<p>Blokovacie pravidlá: "+str(len(approved))+"</p>"
+    if status.get("storage_pressure") is True:
+        summary+="<p>Úložisko: kritický stav – zmeny politiky sú obmedzené.</p>"
+    if state=="running" and policy=="unknown":
+        summary+="<p>Aktívna politika nepotvrdená. Skontrolujte IPS; núdzová deaktivácia zostáva dostupná.</p>"
+    if recovery:
+        summary+="<p>Vyžaduje sa kontrola obnovy IPS.</p>"
     actions=[]
     if state=="running":
         if deactivate_available is True:
