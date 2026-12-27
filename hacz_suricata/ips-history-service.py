@@ -5,6 +5,7 @@ import sqlite3
 import shutil
 import time
 import sys
+import os
 from pathlib import Path
 store=runpy.run_path(str(Path(__file__).with_name("ips-history-store.py")))
 collect=runpy.run_path(str(Path(__file__).with_name("ips-history-collect.py")))["collect"]
@@ -39,5 +40,7 @@ def main():
             last=status["state"]
         if status.get("oversized",0) or status.get("invalid",0):
             print("IPS history: skipped oversized=%d invalid=%d" % (status.get("oversized",0),status.get("invalid",0)),flush=True)
+        if os.environ.get("HACZ_HEARTBEAT"):
+            Path(os.environ["HACZ_HEARTBEAT"]).write_text("alive")
         time.sleep(2)
 if __name__=="__main__": main()
