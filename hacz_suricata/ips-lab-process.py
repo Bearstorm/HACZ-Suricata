@@ -54,3 +54,74 @@ with (directory/"process.log").open("w") as log:
     with owner_class(lock_path):
         print("Engine ownership released after shutdown",flush=True)
     print("IPS controller clean shutdown verified")
+
+# Exercise an actual controller exit after a second, validated engine launch.
+# The outer lab remains responsible for terminating the orphaned test engine.
+import os
+import signal
+crash_lock=directory/"crash-test.lock"
+crash_pid=directory/"crash-test.pid"
+crash_socket=directory/"command.sock"
+# Remove only the stale socket from the completed isolated lab session.
+if crash_socket.exists():
+    assert crash_socket.is_socket()
+    crash_socket.unlink()
+script = """
+import os, runpy, subprocess, sys
+from pathlib import Path
+directory=Path(sys.argv[1])
+module=Path(sys.argv[2])
+Controller=runpy.run_path(str(module/"ips-process.py"))["ProcessController"]
+wait_ready=runpy.run_path(str(module/"ips-engine-ready.py"))["wait_ready"]
+prefix=["ip","netns","exec","haczips"]
+def spawn(argv, **kwargs):
+    child=subprocess.Popen(argv,**kwargs)
+    (directory/"crash-test.pid").write_text(str(child.pid))
+    return child
+def validate(argv, **kwargs):
+    return subprocess.run(prefix+argv,**kwargs)
+controller=Controller(spawn=spawn,lock_path=directory/"crash-test.lock")
+controller.start_candidate(directory/"config.yaml",directory/"test.rules",directory,runner=validate,prefix=prefix)
+wait_ready(controller.status,directory/"command.sock",prefix=prefix)
+os._exit(17)
+"""
+with (directory/"process.log").open("a") as log:
+    try:
+        parent=subprocess.run([sys.executable,"-c",script,str(directory),str(Path(__file__).resolve().parent)],stdout=log,stderr=subprocess.STDOUT,timeout=240)
+        assert parent.returncode==17,parent.returncode
+        replacement=controller(lock_path=crash_lock)
+        assert replacement.recovery_required()
+        try:
+            replacement.acknowledge_recovery()
+        except BlockingIOError:
+            print("Live Suricata prevents recovery after controller crash",flush=True)
+        else:
+            raise AssertionError("Recovery allowed while orphaned engine remains alive")
+        run(*prefix,"suricatasc","-c","uptime",str(crash_socket))
+    finally:
+        if crash_pid.exists():
+            pid=int(crash_pid.read_text())
+            try:
+                os.kill(pid,signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            deadline=time.monotonic()+15
+            while True:
+                probe=owner_class(crash_lock)
+                try:
+                    probe.acquire()
+                except BlockingIOError:
+                    if time.monotonic()>=deadline:
+                        try:
+                            os.kill(pid,signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        raise RuntimeError("Orphaned lab engine failed to stop")
+                    time.sleep(.1)
+                else:
+                    probe.release()
+                    break
+    assert replacement.recovery_required()
+    assert replacement.acknowledge_recovery()
+    assert not controller(lock_path=crash_lock).recovery_required()
+    print("Persistent recovery after actual controller crash verified with Suricata",flush=True)
