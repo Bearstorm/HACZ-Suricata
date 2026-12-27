@@ -256,3 +256,60 @@ def add_saved_exception(path, source, entry):
         if os.path.exists(tmp):
             os.unlink(tmp)
     return reviewed
+
+def saved_approval_status(source, approvals):
+    """Report exact reviewed approvals independently of active engine state."""
+    rendered,stale=render_reviewed(source,approvals)
+    stale=set(stale)
+    return [{"sid":sid,"fingerprint":fp,"state":"review_required" if sid in stale else "unchanged"}
+            for sid,fp in sorted(approvals.items())]
+
+def save_approval_draft(path, source, approvals):
+    """Save an explicit reviewed policy for later review, never auto-activate."""
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+    if not isinstance(approvals,dict) or len(approvals)>128:
+        raise ValueError("Invalid approval count")
+    rows=saved_approval_status(source,approvals)
+    if any(row["state"]!="unchanged" for row in rows):
+        raise ValueError("Changed rules require review")
+    path=Path(path)
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=".approvals-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as out:
+            json.dump([[row["sid"],row["fingerprint"]] for row in rows],out,separators=(",",":"))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return rows
+
+def load_approval_draft(path, source):
+    import json
+    import os
+    import stat
+    try:
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    except FileNotFoundError:
+        return []
+    with os.fdopen(fd,"r",encoding="utf-8") as handle:
+        info=os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size>32768:
+            raise ValueError("Invalid approval file")
+        raw=handle.read(32769)
+    if len(raw)>32768:
+        raise ValueError("Invalid approval size")
+    rows=json.loads(raw)
+    if not isinstance(rows,list) or len(rows)>128:
+        raise ValueError("Invalid approval records")
+    approvals={}
+    for row in rows:
+        if not isinstance(row,list) or len(row)!=2 or type(row[0]) is not int or not 1<=row[0]<=4294967295 or row[0] in approvals:
+            raise ValueError("Invalid approval record")
+        approvals[row[0]]=row[1]
+    return saved_approval_status(source,approvals)
