@@ -55,6 +55,21 @@ def ips_panel(t, e, reader=None):
         reason=t("Invalid inventory data","Neplatné diagnostické údaje")
     return "<p>"+e(reason)+"</p>"
 
+def ips_runtime_panel(t,e,reader=None):
+    """Read-only readiness, never expose options or enable activation."""
+    try:
+        if reader is None:
+            readiness=runpy.run_path("/opt/hacz-ips/ips-runtime.py")["readiness"]
+            reader=lambda: readiness(load(ROOT / "options.json"))
+        state=reader()
+        reason=state.get("reason","unknown")
+        if not isinstance(reason,str):
+            reason="unknown"
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError,subprocess.SubprocessError):
+        reason="unknown"
+    return ("<p>"+e(t("IPS activation unavailable","Aktivácia IPS nedostupná"))+
+            " — "+e(reason)+"</p><p>"+e(t("Stopping inline capture can interrupt network traffic. Rule deactivation is not physical bypass.","Zastavenie inline zberu môže prerušiť sieťovú prevádzku. Deaktivácia pravidiel nie je fyzický bypass."))+"</p>")
+
 def page(accept_language=""):
     opts, sel = settings(accept_language)
     sk = opts["language"] == "sk"
@@ -65,7 +80,7 @@ def page(accept_language=""):
         return slovak if sk else en
     def e(value):
         return html.escape(str(value if value is not None else "—"), quote=True)
-    ips_html = ips_panel(t,e)
+    ips_html = ips_panel(t,e) + ips_runtime_panel(t,e)
     net = preflight["check"](dict(opts, capture_interface=sel.read()))
     status = load(ROOT / "status/status.json")
     capture = runpy.run_path(str(HERE / "capture-status-v013.py"))["read"](ROOT)
