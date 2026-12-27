@@ -51,3 +51,26 @@ def render_reviewed(source, approvals):
             if sid in approvals and fingerprint(stripped)==approvals[sid]:
                 matched.add(sid)
     return render(source,matched), sorted(set(approvals)-matched)
+
+def catalog(source, query="", limit=50):
+    """Bounded read-only search over the exact running rule snapshot."""
+    if not isinstance(query,str) or len(query)>128 or type(limit) is not int or not 1<=limit<=100:
+        raise ValueError("Invalid search")
+    result=[]
+    needle=query.casefold()
+    for line in source.splitlines():
+        stripped=line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        ids=SID.findall(stripped)
+        if len(ids)!=1 or not RULE.match(stripped):
+            continue
+        if needle and needle not in stripped.casefold():
+            continue
+        sid=int(ids[0])
+        if not 1<=sid<=4294967295:
+            continue
+        result.append({"sid":sid,"fingerprint":fingerprint(stripped),"rule":stripped})
+        if len(result)>=limit:
+            break
+    return result
