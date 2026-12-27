@@ -13,13 +13,27 @@ prefix=["ip","netns","exec","haczips"]
 config=str(directory/"config.yaml")
 run(*prefix,"suricata","-T","-c",config,"-S",str(directory/"test.rules"),"-l",str(directory))
 with (directory/"process.log").open("w") as log:
+    owner_class=runpy.run_path(str(Path(__file__).with_name("ips-owner.py")))["Ownership"]
+    lock_path=directory/"engine-test.lock"
+    owner=owner_class(lock_path)
+    owner.acquire()
     def spawn(argv, **kwargs):
-        return subprocess.Popen(argv,stdout=log,stderr=subprocess.STDOUT,**kwargs)
+        return subprocess.Popen(argv,stdout=log,stderr=subprocess.STDOUT,pass_fds=(owner.fd,),**kwargs)
     process=controller(spawn)
     try:
         process.start(prefix+["suricata","--af-packet","-c",config,"-l",str(directory)],validated=True)
         time.sleep(8)
         assert process.status()["state"]=="running"
+        # Closing the parent's descriptor models loss of its lock reference.
+        owner.release()
+        contender=owner_class(lock_path)
+        try:
+            contender.acquire()
+        except BlockingIOError:
+            print("Engine retained inherited ownership lock",flush=True)
+        else:
+            contender.release()
+            raise AssertionError("Engine did not retain inherited ownership lock")
         run("ip","netns","exec","haczleft","arping","-c","2","-w","4","-I","left0","198.18.0.2")
         blocked=subprocess.run(["ip","netns","exec","haczleft","ping","-c","2","-W","1","198.18.0.2"],timeout=10)
         assert blocked.returncode==1,"Expected ICMP packet loss"
@@ -34,6 +48,11 @@ with (directory/"process.log").open("w") as log:
         run("ip","netns","exec","haczleft","ping","-c","2","-W","2","198.18.0.2")
         time.sleep(3)
     finally:
-        result=process.stop(timeout=15)
+        try:
+            result=process.stop(timeout=15)
+        finally:
+            owner.release()
     assert result=={"state":"exited","exit_code":0},result
+    with owner_class(lock_path):
+        print("Engine ownership released after shutdown",flush=True)
     print("IPS controller clean shutdown verified")
