@@ -154,6 +154,7 @@ def page(accept_language="",history_query="",controls_html=""):
 
 class Handler(BaseHTTPRequestHandler):
     # Authorization remains closed unless the reviewed Supervisor is verified.
+    ips_preview_key = secrets.token_bytes(32)
     ips_control = None
     ips_trusted_supervisor = False
     def ips_context(self):
@@ -184,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError,ValueError,TypeError):
                 result+="<p>Rule catalog unavailable / Katalóg pravidiel nedostupný</p>"
         return result
-    def ips_post(self, approvals=False):
+    def ips_post(self, approvals=False, preview=False):
         identity, token = self.ips_context()
         if not identity:
             return self.send(403,"Forbidden")
@@ -195,17 +196,34 @@ class Handler(BaseHTTPRequestHandler):
             if not lengths[0].isascii() or not lengths[0].isdigit():
                 raise ValueError()
             size=int(lengths[0])
-            if not 0<size<=(16384 if approvals else 1024):
+            if not 0<size<=(16384 if approvals or preview else 1024):
                 raise ValueError()
             body=self.rfile.read(size)
             if len(body)!=size:
                 raise ValueError()
         except (ValueError,OSError):
             return self.send(400,"Invalid request")
-        code=runpy.run_path("/opt/hacz-ips/ips-http-adapter.py")["handle_approvals" if approvals else "handle"](
+        adapter=runpy.run_path("/opt/hacz-ips/ips-http-adapter.py")
+        if preview:
+            try:
+                current,desired,revision=adapter["preview"](self.ips_control,peer=self.client_address[0],
+                    headers=self.headers,body=body,expected_csrf=token,trusted_supervisor=True,
+                    source=ROOT/"ips-runtime/source.rules")
+                seal=adapter["policy_seal"](self.ips_preview_key,token,revision,desired)
+                panel=runpy.run_path("/opt/hacz-ips/ips-controls-panel.py")
+                return self.send(200,"<!doctype html><html><meta charset='utf-8'><body>"+panel["render_preview"](current,desired,token,revision,seal)+"</body></html>")
+            except PermissionError:
+                return self.send(403,"Forbidden")
+            except (ValueError,UnicodeError):
+                return self.send(400,"Invalid preview")
+            except RuntimeError:
+                return self.send(409,"Policy changed; reload and review again")
+            except OSError:
+                return self.send(503,"Rule snapshot unavailable")
+        code=adapter["handle_approvals" if approvals else "handle"](
             self.ips_control, method="POST", peer=self.client_address[0],
             headers=self.headers, body=body, expected_csrf=token, trusted_supervisor=True,
-            **({"require_revision":True} if approvals else {}))
+            **({"require_revision":True,"require_seal":True,"seal_key":self.ips_preview_key} if approvals else {}))
         if code==204:
             self.send_response(303)
             self.send_header("Location","../#ips")
@@ -261,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403,"Forbidden")
         if self.path == "/ips/action":
             return self.ips_post()
+        if self.path == "/ips/preview":
+            return self.ips_post(preview=True)
         if self.path == "/ips/approvals":
             return self.ips_post(approvals=True)
         if self.path != "/":
