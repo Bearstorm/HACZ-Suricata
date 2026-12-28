@@ -24,6 +24,32 @@ with tempfile.TemporaryDirectory() as d:
     assert eligible(p,db)
     with p.open("a") as f: f.write("{}\n")
     assert not eligible(p,db)
+    big=root/"logs/backlog.json"
+    big.write_text("".join(json.dumps({"event_type":"alert","timestamp":str(i),"alert":{"severity":3,"signature_id":i}})+"\n" for i in range(5000)))
+    state={}
+    assert collect(big,str(root/"events/backlog.sqlite"),budget_seconds=0,state=state)==128 and state["backlog"]
+    state={}
+    assert collect(big,str(root/"events/backlog.sqlite"),budget_seconds=60,state=state)==5000 and not state
+    big.unlink(); (root/"events/backlog.sqlite").unlink()
+    rot=load("log-rotation-v011.py")
+    r2=root/"rot"; (r2/"logs").mkdir(parents=True)
+    rdb=str(r2/"events/events.sqlite"); live=r2/"logs/eve.json"
+    live.write_text(json.dumps({"event_type":"alert","timestamp":"1","alert":{"severity":3,"signature_id":1}})+"\n")
+    calls=[]
+    assert not rot["rotate"](r2,lambda:calls.append(1),rotate_bytes=10**9)
+    assert rot["rotate"](r2,lambda:calls.append(1),rotate_bytes=1) and calls and not live.exists()
+    old=next((r2/"logs").glob("eve.json.*"))
+    os.utime(old,(time.time()-7200,)*2)
+    collect(old,rdb,batch_lines=1,budget_seconds=60)
+    live.write_text("")
+    assert rot["prune"](r2,100,1000)==[] and old.exists()
+    with old.open("a") as f: f.write("{}\n")
+    os.utime(old,(time.time()-7200,)*2)
+    assert rot["prune"](r2,900,1000)==[] and old.exists()
+    collect(old,rdb)
+    assert rot["prune"](r2,900,1000)==[old.name] and not old.exists()
+    (r2/"options.json").write_text('{"log_limit_gb": 10}')
+    assert guard(r2)["log_limit_bytes"]==10*1024**3
     assert guard(root)["storage_ok"]
     q=root/"logs/large"
     with q.open("wb") as f: f.truncate(1024**3)

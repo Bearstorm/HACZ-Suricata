@@ -1,5 +1,5 @@
 name: HACZE SCUTELIS
-version: "0.15.0"
+version: "0.15.1"
 slug: hacze_scutelis
 url: https://github.com/Bearstorm/HACZE-SCUTELIS
 description: Intelligent Network Defense — passive IDS and optional inline IPS powered by Suricata
@@ -19,7 +19,10 @@ hassio_role: default
 ingress_port: 0
 panel_icon: mdi:shield
 panel_title: HACZE SCUTELIS
+backup_exclude:
+  - logs/*
 options:
+  log_limit_gb: 10
   ips_notifications: false
   ips_notify_cooldown_minutes: 15
   ips_notify_hourly_limit: 6
@@ -35,6 +38,7 @@ options:
   update_interval_hours: 24
   et_pro_key: ""
 schema:
+  log_limit_gb: int(1,100)
   ips_notifications: bool
   ips_notify_cooldown_minutes: int(1,1440)
   ips_notify_hourly_limit: int(1,60)

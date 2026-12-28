@@ -34,6 +34,8 @@ def stop(process):
 def command(interface):
     return ["suricata", "-c", "/etc/suricata/suricata.yaml",
             "-S", str(ROOT / "rules/suricata.rules"), "-l", str(ROOT / "logs"),
+            "--set", "unix-command.enabled=yes",
+            "--set", "unix-command.filename=/run/scutelis-capture.sock",
             "--af-packet=" + interface, "--set", "af-packet.0.copy-mode=none",
             "--set", "af-packet.0.use-mmap=yes", "--set", "af-packet.0.tpacket-v3=yes",
             "--set", "af-packet.1.use-mmap=yes", "--set", "af-packet.1.tpacket-v3=yes"]

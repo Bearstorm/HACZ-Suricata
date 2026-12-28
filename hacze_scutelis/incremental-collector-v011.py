@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import time
 
 def prepare(db, database_limit):
     db.execute("PRAGMA journal_mode=WAL")
@@ -20,7 +21,8 @@ def initialize(database, database_limit=2*1024**3):
     with sqlite3.connect(database, timeout=30) as db:
         prepare(db, database_limit)
 
-def collect(source, database, can_write=lambda: True, database_limit=2*1024**3):
+def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
+            batch_lines=128, budget_seconds=5.0, state=None):
     os.makedirs(os.path.dirname(database) or ".", exist_ok=True)
     with sqlite3.connect(database, timeout=30) as db:
         prepare(db, database_limit)
@@ -32,42 +34,53 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3):
                 f.seek(max(0,pos-256))
                 return hashlib.sha256(f.read(min(pos,256))).hexdigest()
             pos=row[0] if row and row[0]<=s.st_size and anchor(row[0])==row[1] else 0
-            f.seek(pos)
-            for _ in range(128):
-                if not can_write():
+            deadline=time.monotonic()+budget_seconds
+            more=True
+            while more:
+                f.seek(pos)
+                for _ in range(batch_lines):
+                    if not can_write():
+                        more=False
+                        break
+                    line=f.readline()
+                    if not line.endswith(b"\n"):
+                        more=False
+                        break
+                    pos=f.tell()
+                    try:
+                        event=json.loads(line)
+                        if not isinstance(event,dict):
+                            raise ValueError("not object")
+                        if event.get("event_type")=="stats":
+                            stats=event.get("stats")
+                            capture=stats.get("capture") if isinstance(stats,dict) else None
+                            if not isinstance(capture,dict):
+                                capture={}
+                            for field in ("kernel_packets","kernel_drops"):
+                                value=capture.get(field)
+                                if type(value) is not int or value<0:
+                                    continue
+                                name="stats_"+field
+                                old=db.execute("SELECT value FROM counters WHERE name=?",(name+"_last",)).fetchone()
+                                delta=value if old is None or value<old[0] else value-old[0]
+                                db.execute("INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=value+excluded.value",(name,delta))
+                                db.execute("INSERT OR REPLACE INTO counters VALUES (?,?)",(name+"_last",value))
+                        if event.get("event_type")=="alert":
+                            a=event.get("alert")
+                            if not isinstance(a,dict):
+                                raise ValueError("invalid alert")
+                            values=(event.get("timestamp"),a.get("severity"),a.get("signature"),a.get("signature_id"),event.get("src_ip"),event.get("dest_ip"))
+                            if any(not isinstance(v,(str,int,float,type(None))) for v in values):
+                                raise ValueError("invalid field")
+                            eid=hashlib.sha256(json.dumps(event,sort_keys=True).encode()).hexdigest()
+                            db.execute("INSERT OR IGNORE INTO alerts VALUES (?,?,?,?,?,?,?)",(eid,*values))
+                    except (ValueError,UnicodeError):
+                        db.execute("INSERT INTO counters VALUES ('malformed',1) ON CONFLICT(name) DO UPDATE SET value=value+1")
+                db.execute("INSERT OR REPLACE INTO offsets VALUES (?,?,?,?)",(*key,pos,anchor(pos)))
+                # One transaction per batch keeps progress if the process is stopped.
+                db.commit()
+                if more and time.monotonic()>=deadline:
+                    if state is not None:
+                        state["backlog"]=True
                     break
-                line=f.readline()
-                if not line.endswith(b"\n"):
-                    break
-                pos=f.tell()
-                try:
-                    event=json.loads(line)
-                    if not isinstance(event,dict):
-                        raise ValueError("not object")
-                    if event.get("event_type")=="stats":
-                        stats=event.get("stats")
-                        capture=stats.get("capture") if isinstance(stats,dict) else None
-                        if not isinstance(capture,dict):
-                            capture={}
-                        for field in ("kernel_packets","kernel_drops"):
-                            value=capture.get(field)
-                            if type(value) is not int or value<0:
-                                continue
-                            name="stats_"+field
-                            old=db.execute("SELECT value FROM counters WHERE name=?",(name+"_last",)).fetchone()
-                            delta=value if old is None or value<old[0] else value-old[0]
-                            db.execute("INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=value+excluded.value",(name,delta))
-                            db.execute("INSERT OR REPLACE INTO counters VALUES (?,?)",(name+"_last",value))
-                    if event.get("event_type")=="alert":
-                        a=event.get("alert")
-                        if not isinstance(a,dict):
-                            raise ValueError("invalid alert")
-                        values=(event.get("timestamp"),a.get("severity"),a.get("signature"),a.get("signature_id"),event.get("src_ip"),event.get("dest_ip"))
-                        if any(not isinstance(v,(str,int,float,type(None))) for v in values):
-                            raise ValueError("invalid field")
-                        eid=hashlib.sha256(json.dumps(event,sort_keys=True).encode()).hexdigest()
-                        db.execute("INSERT OR IGNORE INTO alerts VALUES (?,?,?,?,?,?,?)",(eid,*values))
-                except (ValueError,UnicodeError):
-                    db.execute("INSERT INTO counters VALUES ('malformed',1) ON CONFLICT(name) DO UPDATE SET value=value+1")
-            db.execute("INSERT OR REPLACE INTO offsets VALUES (?,?,?,?)",(*key,pos,anchor(pos)))
         return db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]

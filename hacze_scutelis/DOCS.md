@@ -1,4 +1,10 @@
-# HACZE SCUTELIS 0.15.0
+# HACZE SCUTELIS 0.15.1
+
+## Log retention / Uchovávanie logov
+
+Passive capture starts a new `eve.json` at 256 MiB. Once logs exceed 80 % of `log_limit_gb` (default 10 GiB), the oldest fully collected files are deleted. Alerts stay in the local database. Raw logs are excluded from app backups. `fast.log` and `stats.log` keep one previous file.
+
+Pasívny zber začne nový `eve.json` pri 256 MiB. Keď logy presiahnu 80 % hodnoty `log_limit_gb` (predvolene 10 GiB), mažú sa najstaršie úplne spracované súbory. Upozornenia zostávajú v lokálnej databáze. Surové logy nie sú súčasťou záloh aplikácie. Pri `fast.log` a `stats.log` ostáva jeden predchádzajúci súbor.
 
 <img src="icon.png" alt="SCUTELIS" width="80" height="80">
 

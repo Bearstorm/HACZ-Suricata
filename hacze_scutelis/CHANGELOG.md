@@ -1,5 +1,13 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.15.1 · Unreleased / Nevydané
+
+- Fix the alert collector falling hours behind: it now reads until the end of the log.
+- Rotate passive capture logs and add the `log_limit_gb` option (default 10 GiB). Exclude raw logs from backups.
+
+- Oprava mnohohodinového meškania zberu upozornení: číta až po koniec logu.
+- Rotácia logov pasívneho zberu a voľba `log_limit_gb` (predvolene 10 GiB). Surové logy sa nezálohujú.
+
 ## 0.15.0 · Unreleased / Nevydané
 
 - Keep manual startup, passive IDS and live capture off by default. Add opt-in inline IPS with verified administration, exclusive engine ownership and recovery checks.

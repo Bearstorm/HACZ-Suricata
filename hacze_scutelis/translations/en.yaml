@@ -41,3 +41,6 @@ configuration:
   ips_notify_hourly_limit:
     name: "Hourly attempt limit"
     description: "Total across all categories, from 1 to 60."
+  log_limit_gb:
+    name: "Log limit in GiB"
+    description: "Older collected logs are deleted at 80 % of the limit. Logs are not backed up."

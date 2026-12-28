@@ -41,3 +41,6 @@ configuration:
   ips_notify_hourly_limit:
     name: "Hodinový limit pokusov"
     description: "Spolu za všetky kategórie, od 1 do 60."
+  log_limit_gb:
+    name: "Limit logov v GiB"
+    description: "Staršie spracované logy sa mažú pri 80 % limitu. Logy nie sú súčasťou zálohy."

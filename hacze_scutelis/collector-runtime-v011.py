@@ -5,8 +5,17 @@ collect=collector["collect"]
 initialize=collector["initialize"]
 
 storage_status=runpy.run_path(str(Path(__file__).with_name("storage-guard-v011.py")))["storage_status"]
+rotation=runpy.run_path(str(Path(__file__).with_name("log-rotation-v011.py")))
 
-def scan(directory, database):
+def maintain(root):
+    try:
+        rotation["rotate"](root)
+        status=storage_status(root)
+        rotation["prune"](root,status["log_bytes"],status["log_limit_bytes"])
+    except (OSError,sqlite3.Error):
+        print("HACZE SCUTELIS LOG ROTATION FAILED",flush=True)
+
+def scan(directory, database, state=None):
     paths=sorted(Path(directory).glob("eve.json.*"),key=lambda p:p.stat().st_mtime)
     paths=[p for p in paths if p.is_file() and not p.is_symlink() and p.suffix not in (".gz",".xz",".zip")]
     active=Path(directory)/"eve.json"
@@ -17,7 +26,7 @@ def scan(directory, database):
             if not storage_status(Path(database).parent.parent)["collector_ok"]:
                 print("HACZE SCUTELIS COLLECTOR STORAGE LIMIT",flush=True)
                 return
-            collect(p,database,lambda: storage_status(Path(database).parent.parent)["collector_ok"])
+            collect(p,database,lambda: storage_status(Path(database).parent.parent)["collector_ok"],state=state)
         except FileNotFoundError:
             continue
 
@@ -37,12 +46,12 @@ def publish(path,status):
         os.fsync(f.fileno())
     os.replace(tmp,path)
 
-def cycle(directory, database, status_path):
+def cycle(directory, database, status_path, state=None):
     if not Path(database).is_file():
         if not storage_status(Path(database).parent.parent)["collector_ok"]:
             return False
         initialize(database)
-    scan(directory,database)
+    scan(directory,database,state)
     publish(status_path,summary(database))
     return True
 
@@ -50,11 +59,14 @@ def main():
     directory=Path("/data/logs")
     database="/data/events/events.sqlite"
     while True:
-        cycle(directory,database,"/data/events/status.json")
+        state={}
+        cycle(directory,database,"/data/events/status.json",state)
+        maintain(directory.parent)
         if os.environ.get("HACZE_SCUTELIS_HEARTBEAT"):
             with open(os.environ["HACZE_SCUTELIS_HEARTBEAT"],"w") as heartbeat:
                 heartbeat.write("alive")
-        time.sleep(10)
+        # Continue at once while unread events remain.
+        time.sleep(0.2 if state.get("backlog") else 10)
 
 if __name__=="__main__":
     main()
