@@ -155,6 +155,43 @@ def audit_view(root):
     e=lambda value:html.escape(str(value),quote=True)
     return "<h3>Audit IPS</h3><p>Posledných 50 zásahov / Last 50 actions</p><table><tr><th>Time</th><th>Admin ID</th><th>Action</th><th>HTTP</th><th>Pred / Before</th><th>Po / After</th><th>SID Δ</th><th>Výsledok / Outcome</th></tr>"+"".join("<tr>"+"".join("<td>"+e(row.get(k,""))+"</td>" for k in ("time","actor","action","result","before","after","changed_sids","outcome"))+"</tr>" for row in rows)+"</table>"
 
+CONTACTS = (("General inquiries","Všeobecné otázky","info@scutelis.com","mailto:info@scutelis.com"),
+    ("Technical support","Technická podpora","support@scutelis.com","mailto:support@scutelis.com"),
+    ("Security & vulnerability reporting","Hlásenie bezpečnosti a zraniteľností","security@scutelis.com","mailto:security@scutelis.com"),
+    ("Website","Web","https://scutelis.com","https://scutelis.com"))
+SHIELD = ('<svg width="40" height="46" viewBox="0 0 40 46" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">'
+    '<path d="M2 8 L20 1 L38 8 L35 28 Q31 38 20 45 Q9 38 5 28 Z"/>'
+    '<path d="M20 10 L29 16 L29 27 L20 33 L11 27 L11 16 Z M20 10 L20 33 M11 16 L29 27 M29 16 L11 27"/></svg>')
+STYLE = (':root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--bar:#fff;--fg:#1c2833;--muted:#52606d;--line:#d5dde5;--input:#fff;--accent:#12628c;--high:#a3261a;--medium:#7a5200;--good:#155c36;--goodbg:#e1f3e8}'
+    'html[data-theme=dark]{color-scheme:dark;--bg:#111315;--panel:#1c1f23;--bar:#16191c;--fg:#e8eaed;--muted:#a3aab2;--line:#2c3035;--input:#26292e;--accent:#4a9cc7;--high:#ff8a75;--medium:#f2c265;--good:#7ee2a8;--goodbg:#12301f}'
+    '@media(prefers-color-scheme:dark){html[data-theme=auto]{color-scheme:dark;--bg:#111315;--panel:#1c1f23;--bar:#16191c;--fg:#e8eaed;--muted:#a3aab2;--line:#2c3035;--input:#26292e;--accent:#4a9cc7;--high:#ff8a75;--medium:#f2c265;--good:#7ee2a8;--goodbg:#12301f}}'
+    'body{font:15px system-ui,sans-serif;margin:0;color:var(--fg);background:var(--bg)}a{color:var(--accent)}'
+    'header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:0 24px;background:var(--bar);border-bottom:1px solid var(--line)}'
+    'nav{display:flex;flex-wrap:wrap}nav a{padding:22px 14px 19px;color:var(--muted);font-weight:600;text-decoration:none;border-bottom:3px solid transparent}'
+    '.contact{margin-left:auto}.contact summary{display:flex;align-items:center;gap:12px;padding:10px 0;cursor:pointer;list-style:none}.contact summary::-webkit-details-marker{display:none}'
+    '.contact summary svg{color:var(--accent)}.name{display:flex;flex-direction:column;align-items:flex-end}.name b{letter-spacing:5px;font-size:18px}.name small{color:var(--muted)}'
+    '.card{position:absolute;right:16px;z-index:2;width:min(360px,calc(100% - 64px));padding:16px;background:var(--panel);border:2px solid var(--accent);border-radius:10px}.card img{display:block;width:100%;height:auto;margin-bottom:8px}.card p{margin:10px 0 0}.card small{display:block;color:var(--muted)}'
+    'main{max-width:1216px;margin:0 auto;padding:8px 24px 40px}'
+    '.tab{display:none;scroll-margin-top:200px}.tab:target,.tab:has(:target),main:not(:has(.tab:target,.tab :target)) #overview{display:block}'
+    'body:not(:has(.tab:target,.tab :target)) a[href="#overview"],body:has(#overview:target) a[href="#overview"],body:has(#history:target) a[href="#history"],body:has(#rules:target) a[href="#rules"],body:has(#ips:target,#ips :target) a[href="#ips"],body:has(#settings:target) a[href="#settings"]{color:var(--fg);border-bottom-color:var(--accent)}'
+    'section.box,.stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px;margin:16px 0;min-width:0}'
+    '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:16px 0}.grid.wide{grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr))}.grid>*{margin:0!important}'
+    '.stat strong{display:block;font-size:30px}.stat svg{width:100%;height:44px;fill:var(--accent)}.stat.high{color:var(--high)}.stat.high svg{fill:var(--high)}.stat strong{color:var(--fg)}'
+    '.pill{display:inline-block;padding:6px 12px;border-radius:20px;background:var(--goodbg);color:var(--good);font-weight:600}.muted{color:var(--muted)}.pill.off{background:var(--input);color:var(--high);border:1px solid var(--high)}'
+    'label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}'
+    'table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}td{overflow-wrap:anywhere}.scroll{overflow-x:auto}progress{width:100%;accent-color:var(--accent)}summary{cursor:pointer}')
+
+def bars(values, label):
+    """Inline SVG bar chart; no scripts and no external files."""
+    top=max(values) or 1
+    rects="".join('<rect x="%d" y="%.1f" width="6" height="%.1f"/>' % (i*8, 44-h, h)
+        for i,h in enumerate((max(2,v*44/top) if v else 1) for v in values))
+    return '<svg viewBox="0 0 192 44" preserveAspectRatio="none" role="img" aria-label="'+html.escape(label,quote=True)+'">'+rects+'</svg>'
+
+def log_usage(root):
+    used=sum(p.stat().st_size for p in (Path(root)/"logs").rglob("*") if p.is_file() and not p.is_symlink())
+    return used, runpy.run_path(str(HERE / "storage-guard-v011.py"))["log_limit"](root)
+
 def settings(accept_language=""):
     opts = feeds["effective"](ROOT / "options.json")
     lang = Selection(ROOT / "status/language", opts.get("language", "auto")).read()
@@ -237,10 +274,10 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
         choices.append(sel.read())
     options = "".join('<option value="'+e(c)+'"'+(" selected" if c==sel.read() else "")+'>'+e(t("Automatic","Automaticky") if c=="auto" else c)+'</option>' for c in choices)
     primary = "".join('<option value="'+e(v)+'"'+(" selected" if opts.get("rule_feed","et/open")==v else "")+'>'+e(v)+'</option>' for v in ("et/open","et/pro"))
-    extras = "".join('<label><input type="checkbox" name="extra" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
+    extras = "".join('<label><input type="checkbox" name="extra" form="settings-form" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
-    feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.15.1")),
+    feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed" form="settings-form">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" form="settings-form" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
+    rows = [(t("Version","Verzia"), status.get("version","0.16.0")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
@@ -269,22 +306,80 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
         history_html = '<p>'+t("No recorded alerts","Žiadne zaznamenané incidenty")+'</p>'
     else:
         history_html = '<div style="overflow-x:auto"><table><thead><tr>'+''.join('<th>'+e(v)+'</th>' for v in headings)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+e(v)+'</td>' for v in row)+'</tr>' for row in history)+'</tbody></table></div>'
-    settings_html = ""
+    save_button = '<button type="submit" form="settings-form">'+t("Save settings","Uložiť nastavenia")+'</button>'
+    admin_only = '<p class="muted">'+t("Changes are available to administrators only.","Zmeny môže robiť iba správca.")+'</p>'
+    settings_html = admin_only
+    rules_html = '<p>'+t("Primary source","Hlavný zdroj")+': '+e(opts.get("rule_feed","et/open"))+'</p>'+admin_only
     if settings_token:
-        settings_html = ('<section><h2>'+t("Settings","Nastavenia")+'</h2><form method="post" action="./">'
+        rules_html = feed_form+save_button
+        settings_html = ('<form id="settings-form" method="post" action="./">'
             '<input type="hidden" name="token" value="'+e(settings_token)+'"><label for="lang">'+t("Language","Jazyk")+'</label><select id="lang" name="language"><option value="auto"'+(" selected" if opts["language_preference"]=="auto" else "")+'>'+t("Automatic (browser)","Automaticky (prehliadač)")+'</option><option value="en"'+(" selected" if opts["language_preference"]=="en" else "")+'>English</option><option value="sk"'+(" selected" if opts["language_preference"]=="sk" else "")+'>Slovenčina</option></select>'
             '<label for="theme">'+t("Appearance","Vzhľad")+'</label><select id="theme" name="theme">'+ "".join('<option value="'+v+'"'+(" selected" if theme==v else "")+'>'+t(en,sk_label)+'</option>' for v,en,sk_label in (("auto","Automatic (browser)","Automaticky (prehliadač)"),("light","Light","Svetlý"),("dark","Dark","Tmavý")))+'</select>'
             '<label for="card">'+t("Network interface","Sieťová karta")+'</label><select id="card" name="interface">'+options+'</select><p>'+e(net["warning"] or (t("No physical cards visible in this container.","V kontajneri nie sú viditeľné fyzické karty.") if not net["interfaces"] else ""))+'</p>'
-            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+feed_form+'<button type="submit">'+t("Save settings","Uložiť nastavenia")+'</button></form></section>')
+            +'<p>'+t("Enable live capture in the app configuration. Selecting a card does not enable capture.","Živý zber povoľ v konfigurácii aplikácie. Výber karty sám zber nezapína.")+'</p>'+save_button+'</form>')
     logo_lang = "sk" if sk else "en"
     logo_alt = t("HACZE SCUTELIS — Intelligent Network Defense — Your Network. Your Shield.",
                  "HACZE SCUTELIS — Inteligentná ochrana siete — Tvoja sieť. Tvoj štít.")
+
+    def number(value):
+        return "—" if type(value) is not int else format(value,",").replace(",","\u00a0")
+    def large(value):
+        if type(value) is not int or value < 1000000:
+            return number(value)
+        scale,unit=(10**9,t("bn","mld")) if value >= 10**9 else (10**6,t("M","mil."))
+        text=format(value/scale,".2f")
+        return (text.replace(".",",") if sk else text)+"\u00a0"+unit
+    day = runpy.run_path(str(HERE / "alert-history-v014.py"))["overview"](ROOT)
+    def card(value,label,chart="",kind=""):
+        return '<div class="stat '+kind+'"><strong>'+e(value)+'</strong>'+e(label)+chart+'</div>'
+    processed, dropped = events.get("packets_processed"), events.get("packets_dropped")
+    loss = None
+    if type(processed) is int and type(dropped) is int and processed > 0:
+        loss = format(100*dropped/processed,".2f")+" %"
+        loss = loss.replace(".",",") if sk else loss
+    hourly = t("Alerts per hour, last 24 hours","Incidenty po hodinách za 24 hodín")
+    cards = (card(number(events.get("alerts_total")),t("Total alerts","Incidenty celkom"),bars(day["hours"],hourly) if day else "")
+        +card(number(events.get("alerts_high")),t("High severity","Vysoká závažnosť"),bars(day["high"],hourly) if day else "","high")
+        +card(large(processed),t("Processed packets","Spracované pakety"))
+        +card(loss,t("Lost packets","Stratené pakety")))
+    used, limit = log_usage(ROOT)
+    gib = lambda size: format(size/1024**3,".1f").replace(".","," if sk else ".")
+    general = [(t("Unique rules","Unikátne pravidlá"),number(rules["unique_rule_ids"])),
+        (t("Rule source","Zdroj pravidiel"),opts.get("rule_feed","et/open")),
+        (t("Last rule update","Posledná aktualizácia pravidiel"),status.get("last_rule_update")),
+        (t("Logs","Logy"),gib(used)+" / "+gib(limit)+" GiB")]
+    general_html = "".join("<tr><th>"+e(k)+"</th><td>"+e(v)+"</td></tr>" for k,v in general)
+    general_html = '<table>'+general_html+'</table><progress max="'+str(limit)+'" value="'+str(min(used,limit))+'"></progress>'
+    if day is None:
+        sources_html = '<p>'+t("History unavailable","História nedostupná")+'</p>'
+    elif not day["sources"]:
+        sources_html = '<p>'+t("No alerts in the last 24 hours","Za 24 hodín žiadne incidenty")+'</p>'
+    else:
+        sources_html = '<table><tr><th>'+t("Source IP","Zdrojová IP")+'</th><th>'+t("Alerts","Incidenty")+'</th></tr>'+"".join(
+            '<tr><td>'+e(ip)+'</td><td>'+number(count)+'</td></tr>' for ip,count in day["sources"])+'</table>'
+        if day["truncated"]:
+            sources_html += '<p class="muted">'+t("Counted from the newest 50,000 alerts.","Počítané z najnovších 50 000 incidentov.")+'</p>'
+    state = t("Capture running","Zber beží")+" · "+str(capture.get("active_interface") or "—") if capture["live_capture"] else t("Capture off or unavailable","Zber vypnutý alebo nedostupný")
     table = "".join("<tr><th>"+e(k)+"</th><td>"+e(v)+"</td></tr>" for k,v in rows)
+
+    contacts = "".join('<p><small>'+e(t(en,sk_label))+'</small><a href="'+href+'" target="_blank" rel="noopener noreferrer">'+address+'</a></p>' for en,sk_label,address,href in CONTACTS)
+    contact = ('<details class="contact"><summary title="'+t("Contact","Kontakt")+'"><span class="name"><b>SCUTELIS</b><small>HACZE · '+t("Your Network. Your Shield.","Tvoja sieť. Tvoj štít.")+'</small></span>'+SHIELD+'</summary>'
+        f'<div class="card"><picture><source type="image/svg+xml" srcset="./logo-{logo_lang}.svg">'
+        f'<img src="./logo-{logo_lang}.png" width="1600" height="960" loading="lazy" alt="{e(logo_alt)}"></picture>'
+        '<b>HACZE SCUTELIS</b><div>Network Security for Home Assistant</div>'+contacts+'</div></details>')
+    nav = "".join('<a href="#'+anchor+'">'+t(en,sk_label)+'</a>' for anchor,en,sk_label in
+        (("overview","Overview","Prehľad"),("history","Alerts","Incidenty"),("rules","Rules","Pravidlá"),("ips","IPS","IPS"),("settings","Settings","Nastavenia")))
+    overview_html = ('<div class="tab" id="overview"><h2>'+t("Overview","Prehľad")+'</h2><p><span class="pill'+("" if capture["live_capture"] else " off")+'">'+e(state)+'</span> <span class="muted">'+t("Last alert","Posledný incident")+': '+e(events.get("last_alert"))+'</span></p>'
+        '<div class="grid">'+cards+'</div><div class="grid wide"><section class="box"><h3>'+t("General statistics","Všeobecné štatistiky")+'</h3>'+general_html+'</section>'
+        '<section class="box"><h3>'+t("Top sources, last 24 hours","Najčastejšie zdroje za 24 hodín")+'</h3>'+sources_html+'</section></div>'
+        '<section class="box"><details id="status"><summary>'+t("Detailed status","Podrobný stav")+'</summary><table>'+table+'</table></details></section></div>')
     return ('<!doctype html><html data-theme="'+theme+'" lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>HACZE SCUTELIS</title><link rel="icon" href="./favicon.ico" type="image/x-icon"><style>:root{color-scheme:light;--bg:#f4f6f8;--panel:#fff;--fg:#243447;--line:#cbd5e1;--input:#fff}html[data-theme=dark]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}@media(prefers-color-scheme:dark){html[data-theme=auto]{color-scheme:dark;--bg:#111;--panel:#202020;--fg:#eee;--line:#444;--input:#292929}}body{font:16px system-ui;margin:24px auto;padding:0 16px;max-width:760px;color:var(--fg);background:var(--bg)}section{background:var(--panel);padding:20px;border-radius:12px;margin:16px 0}label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}td{overflow-wrap:anywhere}.brand h1{margin:0 auto 16px;max-width:560px}.brand img{display:block;width:100%;height:auto}</style>'
-            f'<header class="brand"><h1><picture><source type="image/svg+xml" srcset="./logo-{logo_lang}.svg">'
-            f'<img src="./logo-{logo_lang}.png" width="1600" height="960" alt="{e(logo_alt)}"></picture></h1></header>'
-            '<nav><a style="color:inherit" href="#status">'+t("Status","Stav")+'</a> · <a style="color:inherit" href="#history">'+t("Alerts","Incidenty")+'</a> · <a style="color:inherit" href="#ips">IPS</a> · <a style="color:inherit" href="#ips-history">'+t("IPS history","História IPS")+'</a></nav>'+settings_html+'<section id="status"><h2>'+t("Status","Stav")+'</h2><table>'+table+'</table></section><section id="history"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2>'+history_html+'</section><section id="ips"><h2>'+t("IPS control","Ovládanie IPS")+'</h2><p>'+t("Inline activation requires verified interfaces, administrator authorization and explicit confirmation.","Aktivácia inline IPS vyžaduje overené rozhrania, oprávnenie administrátora a výslovné potvrdenie.")+'</p>'+ips_html+'</section><section id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></html>')
+            '<title>HACZE SCUTELIS</title><link rel="icon" href="./favicon.ico" type="image/x-icon"><style>'+STYLE+'</style>'
+            '<body><header><nav>'+nav+'</nav>'+contact+'</header><main>'+overview_html
+            +'<div class="tab" id="history"><section class="box"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2><div class="scroll">'+history_html+'</div></section></div>'
+            +'<div class="tab" id="rules"><section class="box"><h2>'+t("Rules","Pravidlá")+'</h2>'+rules_html+'</section></div>'
+            +'<div class="tab" id="ips"><section class="box scroll"><h2>'+t("IPS control","Ovládanie IPS")+'</h2><p>'+t("Inline activation requires verified interfaces, administrator authorization and explicit confirmation.","Aktivácia inline IPS vyžaduje overené rozhrania, oprávnenie administrátora a výslovné potvrdenie.")+'</p>'+ips_html+'</section><section class="box scroll" id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></div>'
+            +'<div class="tab" id="settings"><section class="box"><h2>'+t("Settings","Nastavenia")+'</h2>'+settings_html+'</section></div></main></body></html>')
 
 class Handler(BaseHTTPRequestHandler):
     # Authorization remains closed unless the reviewed Supervisor is verified.

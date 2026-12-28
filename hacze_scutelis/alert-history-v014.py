@@ -1,5 +1,7 @@
 """Read-only bounded alert history. No packet payloads or writes."""
 import sqlite3
+from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 
 def read(root):
@@ -16,3 +18,37 @@ def read(root):
             db.close()
     except (sqlite3.Error,OSError):
         return None
+
+def overview(root, now=None, limit=50000):
+    """Last 24 hours from the newest rows only: hourly counts and top sources."""
+    path=Path(root)/"events/events.sqlite"
+    if not path.is_file():
+        return None
+    now=now or datetime.now(timezone.utc)
+    hours=[0]*24
+    high=[0]*24
+    sources=Counter()
+    seen=0
+    try:
+        db=sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=0.5)
+        try:
+            db.execute("PRAGMA query_only=ON")
+            for stamp,severity,source in db.execute("SELECT timestamp,severity,substr(source_ip,1,64) FROM alerts ORDER BY rowid DESC LIMIT ?",(limit,)):
+                seen+=1
+                try:
+                    age=(now-datetime.fromisoformat(stamp)).total_seconds()
+                except (TypeError,ValueError):
+                    continue
+                if not 0<=age<86400:
+                    continue
+                index=23-int(age//3600)
+                hours[index]+=1
+                if severity==1:
+                    high[index]+=1
+                if source:
+                    sources[source]+=1
+        finally:
+            db.close()
+    except (sqlite3.Error,OSError):
+        return None
+    return {"hours":hours,"high":high,"sources":sources.most_common(5),"truncated":seen>=limit}

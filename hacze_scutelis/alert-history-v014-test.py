@@ -1,4 +1,5 @@
 import runpy, tempfile, sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 read=runpy.run_path(str(Path(__file__).with_name("alert-history-v014.py")))["read"]
 with tempfile.TemporaryDirectory() as d:
@@ -12,3 +13,19 @@ with tempfile.TemporaryDirectory() as d:
     rows=read(root)
     assert len(rows)==50 and rows[0][3]==59 and rows[-1][3]==10
 print("HACZE_SCUTELIS_ALERT_HISTORY_TEST_PASSED")
+
+overview=runpy.run_path(str(Path(__file__).with_name("alert-history-v014.py")))["overview"]
+with tempfile.TemporaryDirectory() as d:
+    root=Path(d)
+    assert overview(root) is None
+    (root/"events").mkdir()
+    now=datetime(2026,1,2,12,0,tzinfo=timezone.utc)
+    with sqlite3.connect(root/"events/events.sqlite") as db:
+        db.execute("CREATE TABLE alerts (event_id TEXT PRIMARY KEY,timestamp TEXT,severity INTEGER,signature TEXT,signature_id INTEGER,source_ip TEXT,destination_ip TEXT)")
+        stamps=["2025-12-30T12:00:00.000000+0000","2026-01-02T12:30:00.000000+0100","2026-01-02T01:00:00.000000+0000","broken",None]
+        db.executemany("INSERT INTO alerts VALUES (?,?,?,?,?,?,?)",[(str(i),s,1,"test",i,"192.0.2.1","192.0.2.2") for i,s in enumerate(stamps)])
+    result=overview(root,now)
+    assert sum(result["hours"])==2 and sum(result["high"])==2 and result["hours"][23]==1 and result["hours"][12]==1
+    assert result["sources"]==[("192.0.2.1",2)] and not result["truncated"]
+    assert overview(root,now,limit=2)["truncated"]
+print("HACZE_SCUTELIS_ALERT_OVERVIEW_TEST_PASSED")

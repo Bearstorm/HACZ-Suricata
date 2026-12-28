@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.16.0 · Unreleased / Nevydané
+
+- New web page: Overview, Alerts, Rules, IPS and Settings tabs, 24-hour charts and top sources, contacts behind the logo. No scripts.
+
+- Nová stránka: záložky Prehľad, Incidenty, Pravidlá, IPS a Nastavenia, grafy a najčastejšie zdroje za 24 hodín, kontakty po kliknutí na logo. Bez skriptov.
+
 ## 0.15.1 · Unreleased / Nevydané
 
 - Fix the alert collector falling hours behind: it now reads until the end of the log.
