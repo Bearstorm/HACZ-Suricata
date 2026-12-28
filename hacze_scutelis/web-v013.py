@@ -168,9 +168,9 @@ STYLE = (':root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--bar:#fff;--fg:#1c
     'body{font:15px system-ui,sans-serif;margin:0;color:var(--fg);background:var(--bg)}a{color:var(--accent)}'
     'header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:0 24px;background:var(--bar);border-bottom:1px solid var(--line)}'
     'nav{display:flex;flex-wrap:wrap}nav a{padding:22px 14px 19px;color:var(--muted);font-weight:600;text-decoration:none;border-bottom:3px solid transparent}'
-    '.contact{margin-left:auto}.contact summary{display:flex;align-items:center;gap:12px;padding:10px 0;cursor:pointer;list-style:none}.contact summary::-webkit-details-marker{display:none}'
-    '.contact summary svg{color:var(--accent)}.name{display:flex;flex-direction:column;align-items:flex-end}.name b{letter-spacing:5px;font-size:18px}.name small{color:var(--muted)}'
-    '.card{position:absolute;right:16px;z-index:2;width:min(360px,calc(100% - 64px));padding:16px;background:var(--panel);border:2px solid var(--accent);border-radius:10px}.card img{display:block;width:100%;height:auto;margin-bottom:8px}.card p{margin:10px 0 0}.card small{display:block;color:var(--muted)}'
+    '.contact{margin:0 0 0 auto;display:flex;align-items:center;gap:12px;padding:10px 0;background:none;border:0;color:inherit;cursor:pointer}'
+    '.contact svg{color:var(--accent)}.name{display:flex;flex-direction:column;align-items:flex-end}.name b{letter-spacing:5px;font-size:18px}.name small{color:var(--muted)}'
+    '.card{position:fixed;inset:70px 16px auto auto;margin:0;max-height:calc(100vh - 90px);overflow:auto;box-sizing:border-box;color:var(--fg);width:min(360px,calc(100% - 32px));padding:16px;background:var(--panel);border:2px solid var(--accent);border-radius:10px}.card img{display:block;width:100%;height:auto;margin-bottom:8px}.card p{margin:10px 0 0}.card small{display:block;color:var(--muted)}'
     'main{max-width:1216px;margin:0 auto;padding:8px 24px 40px}'
     '.tab{display:none;scroll-margin-top:200px}.tab:target,.tab:has(:target),main:not(:has(.tab:target,.tab :target)) #overview{display:block}'
     'body:not(:has(.tab:target,.tab :target)) a[href="#overview"],body:has(#overview:target) a[href="#overview"],body:has(#history:target) a[href="#history"],body:has(#rules:target) a[href="#rules"],body:has(#ips:target,#ips :target) a[href="#ips"],body:has(#settings:target) a[href="#settings"]{color:var(--fg);border-bottom-color:var(--accent)}'
@@ -277,7 +277,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     extras = "".join('<label><input type="checkbox" name="extra" form="settings-form" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed" form="settings-form">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" form="settings-form" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.16.0")),
+    rows = [(t("Version","Verzia"), status.get("version","0.16.1")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
@@ -298,14 +298,18 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
             (t("Low severity","Nízka závažnosť"), events.get("alerts_low")),
             (t("Last alert","Posledný incident"), events.get("last_alert")),
             (t("MQTT integration","Integrácia MQTT"), t("Optional","Voliteľná"))]
-    history = runpy.run_path(str(HERE / "alert-history-v014.py"))["read"](ROOT)
+    read_alerts = runpy.run_path(str(HERE / "alert-history-v014.py"))["read"]
+    history = read_alerts(ROOT)
+    urgent = read_alerts(ROOT, 1)
     headings = [t("Time","Čas"),t("Severity","Závažnosť"),t("Signature","Pravidlo"),"SID",t("Source IP","Zdrojová IP"),t("Destination IP","Cieľová IP")]
-    if history is None:
-        history_html = '<p>'+t("History unavailable","História nedostupná")+'</p>'
-    elif not history:
-        history_html = '<p>'+t("No recorded alerts","Žiadne zaznamenané incidenty")+'</p>'
-    else:
-        history_html = '<div style="overflow-x:auto"><table><thead><tr>'+''.join('<th>'+e(v)+'</th>' for v in headings)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+e(v)+'</td>' for v in row)+'</tr>' for row in history)+'</tbody></table></div>'
+    def alert_table(found):
+        if found is None:
+            return '<p>'+t("History unavailable","História nedostupná")+'</p>'
+        if not found:
+            return '<p>'+t("No recorded alerts","Žiadne zaznamenané incidenty")+'</p>'
+        return '<div class="scroll"><table><thead><tr>'+''.join('<th>'+e(v)+'</th>' for v in headings)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+e(v)+'</td>' for v in row)+'</tr>' for row in found)+'</tbody></table></div>'
+    history_html = alert_table(history)
+    urgent_html = alert_table(urgent)
     save_button = '<button type="submit" form="settings-form">'+t("Save settings","Uložiť nastavenia")+'</button>'
     admin_only = '<p class="muted">'+t("Changes are available to administrators only.","Zmeny môže robiť iba správca.")+'</p>'
     settings_html = admin_only
@@ -339,7 +343,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
         loss = loss.replace(".",",") if sk else loss
     hourly = t("Alerts per hour, last 24 hours","Incidenty po hodinách za 24 hodín")
     cards = (card(number(events.get("alerts_total")),t("Total alerts","Incidenty celkom"),bars(day["hours"],hourly) if day else "")
-        +card(number(events.get("alerts_high")),t("High severity","Vysoká závažnosť"),bars(day["high"],hourly) if day else "","high")
+        +'<a href="#history" style="text-decoration:none;color:inherit;display:grid">'+card(number(events.get("alerts_high")),t("High severity","Vysoká závažnosť"),bars(day["high"],hourly) if day else "","high")+'</a>'
         +card(large(processed),t("Processed packets","Spracované pakety"))
         +card(loss,t("Lost packets","Stratené pakety")))
     used, limit = log_usage(ROOT)
@@ -363,10 +367,10 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     table = "".join("<tr><th>"+e(k)+"</th><td>"+e(v)+"</td></tr>" for k,v in rows)
 
     contacts = "".join('<p><small>'+e(t(en,sk_label))+'</small><a href="'+href+'" target="_blank" rel="noopener noreferrer">'+address+'</a></p>' for en,sk_label,address,href in CONTACTS)
-    contact = ('<details class="contact"><summary title="'+t("Contact","Kontakt")+'"><span class="name"><b>SCUTELIS</b><small>HACZE · '+t("Your Network. Your Shield.","Tvoja sieť. Tvoj štít.")+'</small></span>'+SHIELD+'</summary>'
-        f'<div class="card"><picture><source type="image/svg+xml" srcset="./logo-{logo_lang}.svg">'
+    contact = ('<button type="button" class="contact" popovertarget="contact-card" title="'+t("Contact","Kontakt")+'"><span class="name"><b>SCUTELIS</b><small>HACZE · '+t("Your Network. Your Shield.","Tvoja sieť. Tvoj štít.")+'</small></span>'+SHIELD+'</button>'
+        f'<div class="card" id="contact-card" popover><picture><source type="image/svg+xml" srcset="./logo-{logo_lang}.svg">'
         f'<img src="./logo-{logo_lang}.png" width="1600" height="960" loading="lazy" alt="{e(logo_alt)}"></picture>'
-        '<b>HACZE SCUTELIS</b><div>Network Security for Home Assistant</div>'+contacts+'</div></details>')
+        '<b>HACZE SCUTELIS</b><div>Network Security for Home Assistant</div>'+contacts+'</div>')
     nav = "".join('<a href="#'+anchor+'">'+t(en,sk_label)+'</a>' for anchor,en,sk_label in
         (("overview","Overview","Prehľad"),("history","Alerts","Incidenty"),("rules","Rules","Pravidlá"),("ips","IPS","IPS"),("settings","Settings","Nastavenia")))
     overview_html = ('<div class="tab" id="overview"><h2>'+t("Overview","Prehľad")+'</h2><p><span class="pill'+("" if capture["live_capture"] else " off")+'">'+e(state)+'</span> <span class="muted">'+t("Last alert","Posledný incident")+': '+e(events.get("last_alert"))+'</span></p>'
@@ -376,7 +380,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     return ('<!doctype html><html data-theme="'+theme+'" lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>HACZE SCUTELIS</title><link rel="icon" href="./favicon.ico" type="image/x-icon"><style>'+STYLE+'</style>'
             '<body><header><nav>'+nav+'</nav>'+contact+'</header><main>'+overview_html
-            +'<div class="tab" id="history"><section class="box"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2><div class="scroll">'+history_html+'</div></section></div>'
+            +'<div class="tab" id="history"><section class="box"><h2>'+t("High severity, newest 50","Vysoká závažnosť, najnovších 50")+'</h2>'+urgent_html+'</section><section class="box"><h2>'+t("Last 50 collected alerts","Posledných 50 zaznamenaných incidentov")+'</h2><div class="scroll">'+history_html+'</div></section></div>'
             +'<div class="tab" id="rules"><section class="box"><h2>'+t("Rules","Pravidlá")+'</h2>'+rules_html+'</section></div>'
             +'<div class="tab" id="ips"><section class="box scroll"><h2>'+t("IPS control","Ovládanie IPS")+'</h2><p>'+t("Inline activation requires verified interfaces, administrator authorization and explicit confirmation.","Aktivácia inline IPS vyžaduje overené rozhrania, oprávnenie administrátora a výslovné potvrdenie.")+'</p>'+ips_html+'</section><section class="box scroll" id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></div>'
             +'<div class="tab" id="settings"><section class="box"><h2>'+t("Settings","Nastavenia")+'</h2>'+settings_html+'</section></div></main></body></html>')

@@ -12,6 +12,10 @@ with tempfile.TemporaryDirectory() as d:
         db.executemany("INSERT INTO alerts VALUES (?,?,?,?,?,?,?)",[(str(i),"2026-01-01T00:00:00Z",1,"test",i,"192.0.2.1","192.0.2.2") for i in range(60)])
     rows=read(root)
     assert len(rows)==50 and rows[0][3]==59 and rows[-1][3]==10
+    assert len(read(root,1))==50 and read(root,2)==[]
+    with sqlite3.connect(root/"events/events.sqlite") as db:
+        db.execute("INSERT INTO alerts VALUES ('high','2026-01-01T00:00:00Z',2,'x',99,'192.0.2.3','192.0.2.2')")
+    assert [r[3] for r in read(root,2)]==[99]
 print("HACZE_SCUTELIS_ALERT_HISTORY_TEST_PASSED")
 
 overview=runpy.run_path(str(Path(__file__).with_name("alert-history-v014.py")))["overview"]

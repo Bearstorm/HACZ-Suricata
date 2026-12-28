@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-def read(root):
+def read(root, severity=None):
     path=Path(root)/"events/events.sqlite"
     if not path.is_file():
         return None
@@ -13,7 +13,7 @@ def read(root):
         try:
             db.execute("PRAGMA query_only=ON")
             # Bounded by insertion order; avoids a full-table sort.
-            return db.execute("SELECT timestamp,severity,substr(signature,1,512),signature_id,substr(source_ip,1,64),substr(destination_ip,1,64) FROM alerts ORDER BY rowid DESC LIMIT 50").fetchall()
+            return db.execute("SELECT timestamp,severity,substr(signature,1,512),signature_id,substr(source_ip,1,64),substr(destination_ip,1,64) FROM alerts WHERE ?1 IS NULL OR severity=?1 ORDER BY rowid DESC LIMIT 50",(severity,)).fetchall()
         finally:
             db.close()
     except (sqlite3.Error,OSError):

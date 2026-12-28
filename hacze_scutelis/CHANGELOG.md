@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.16.1 · Unreleased / Nevydané
+
+- Show the newest 50 high-severity alerts separately; the card on Overview links to them. The contact card closes on a click outside or with Esc.
+
+- Samostatný zoznam najnovších 50 incidentov s vysokou závažnosťou; vedie naň karta v Prehľade. Kontakt sa zavrie kliknutím mimo neho alebo klávesom Esc.
+
 ## 0.16.0 · Unreleased / Nevydané
 
 - New web page: Overview, Alerts, Rules, IPS and Settings tabs, 24-hour charts and top sources, contacts behind the logo. No scripts.
