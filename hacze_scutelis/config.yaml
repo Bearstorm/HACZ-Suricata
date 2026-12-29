@@ -1,5 +1,5 @@
 name: HACZE SCUTELIS
-version: "0.17.1"
+version: "0.18.0"
 slug: hacze_scutelis
 url: https://github.com/Bearstorm/HACZE-SCUTELIS
 description: Intelligent Network Defense — passive IDS and optional inline IPS powered by Suricata

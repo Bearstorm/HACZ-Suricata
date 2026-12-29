@@ -31,6 +31,7 @@ validate_feeds = runpy.run_path(str(HERE / "rule-sources-v013.py"))["options"]
 resolve_language = runpy.run_path(str(HERE / "language-v013.py"))["resolve"]
 alert_view = runpy.run_path(str(HERE / "alert-view-v017.py"))
 device_names = runpy.run_path(str(HERE / "device-names-v017.py"))
+network_scanner = runpy.run_path(str(HERE / "scanner-v018.py"))
 
 def load(path):
     try:
@@ -69,7 +70,27 @@ def home_states():
     finally:
         connection.close()
 
-names = device_names["Names"](home_states)
+def home_devices():
+    """What Home Assistant knows about its devices (read only template)."""
+    token=os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        return None
+    connection=SupervisorHTTP("supervisor",timeout=8)
+    try:
+        connection.request("POST","/core/api/template",body=json.dumps({"template":network_scanner["TEMPLATE"]}),
+            headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+        response=connection.getresponse()
+        if response.status!=200:
+            return None
+        raw=response.read(4*1024**2+1)
+        return json.loads(raw) if len(raw)<=4*1024**2 else None
+    except (OSError,ValueError,http.client.HTTPException):
+        return None
+    finally:
+        connection.close()
+
+names = device_names["Names"](home_states, inventory=network_scanner["names_by_ip"])
+scanner = network_scanner["Scanner"](home_devices)
 
 def diagnostics(root,status):
     import hashlib
@@ -194,7 +215,7 @@ STYLE = (':root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--bar:#fff;--fg:#1c
     '.card{position:fixed;inset:70px 16px auto auto;margin:0;max-height:calc(100vh - 90px);overflow:auto;box-sizing:border-box;color:var(--fg);width:min(360px,calc(100% - 32px));padding:16px;background:var(--panel);border:2px solid var(--accent);border-radius:10px}.card img{display:block;width:100%;height:auto;margin-bottom:8px}.card p{margin:10px 0 0}.card small{display:block;color:var(--muted)}'
     'main{max-width:1216px;margin:0 auto;padding:8px 24px 40px}'
     '.tab{display:none;scroll-margin-top:200px}.tab:target,.tab:has(:target),main:not(:has(.tab:target,.tab :target)) #overview{display:block}'
-    'body:not(:has(.tab:target,.tab :target)) a[href="#overview"],body:has(#overview:target) a[href="#overview"],body:has(#history:target) a[href="#history"],body:has(#rules:target) a[href="#rules"],body:has(#ips:target,#ips :target) a[href="#ips"],body:has(#settings:target) a[href="#settings"]{color:var(--fg);border-bottom-color:var(--accent)}'
+    'body:not(:has(.tab:target,.tab :target)) a[href="#overview"],body:has(#overview:target) a[href="#overview"],body:has(#devices:target) a[href="#devices"],body:has(#history:target) a[href="#history"],body:has(#rules:target) a[href="#rules"],body:has(#ips:target,#ips :target) a[href="#ips"],body:has(#settings:target) a[href="#settings"]{color:var(--fg);border-bottom-color:var(--accent)}'
     'section.box,.stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px;margin:16px 0;min-width:0}'
     '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:16px 0}.grid.wide{grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr))}.grid>*{margin:0!important}'
     '.stat strong{display:block;font-size:30px}.stat svg{width:100%;height:44px;fill:var(--accent)}.stat.high{color:var(--high)}.stat.high svg{fill:var(--high)}.stat strong{color:var(--fg)}'
@@ -206,8 +227,9 @@ STYLE = (':root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--bar:#fff;--fg:#1c
     '.alert{display:grid;grid-template-columns:110px 90px 1fr minmax(160px,auto) 70px;gap:12px;align-items:center;width:100%;margin:0;padding:14px 0;text-align:left;background:none;border:0;border-top:1px solid var(--line);border-radius:0;cursor:pointer}.alert:hover{background:var(--input)}'
     '.detail{color:var(--fg);background:var(--panel);border:2px solid var(--accent);border-radius:10px;padding:16px 20px 20px;box-sizing:border-box;width:min(760px,calc(100% - 24px));max-height:calc(100vh - 40px);overflow:auto;overflow-wrap:anywhere}.detail::backdrop{background:rgba(0,0,0,.55)}.detail .head{display:flex;justify-content:space-between;align-items:center;gap:12px}.detail .head button{margin:0}'
     '.alert .when{color:var(--muted)}.alert .title{font-weight:600;overflow-wrap:anywhere}.alert .count{text-align:right}.alert.high .level{color:var(--high)}.alert.medium .level{color:var(--medium)}.alert.low .level{color:var(--muted)}'
+    '.level.new{color:var(--accent);font-weight:600}.device .level{color:var(--good)}.device .level.new{color:var(--accent)}.device .level.off{color:var(--muted)}.detail th{width:40%}@media(min-width:701px){.alert.device{grid-template-columns:110px 130px 1fr 320px 130px}.device .who{text-align:right}}'
     '.explain{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:12px}.explain p{margin:6px 0 0}.detail button{margin-top:8px}.rename{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.rename input[type=text]{flex:1;min-width:180px;max-width:320px}.rename button{margin:0}'
-    '@media(max-width:700px){header{padding:0 12px}nav a{padding:14px 8px 11px}.name small{display:none}.name b{font-size:15px}main{padding-left:0;padding-right:0}.alert{grid-template-columns:1fr auto;gap:4px 12px}.alert .level{grid-row:1;grid-column:1}.alert .when{grid-row:1;grid-column:2}.alert .title{grid-column:1/-1}.alert .who{grid-column:1}.alert .count{grid-column:2}}')
+    '@media(max-width:700px){header{padding:0 12px}nav a{padding:14px 8px 11px}.name small{display:none}.name b{font-size:15px}main{padding-left:0;padding-right:0}.alert{grid-template-columns:1fr auto;gap:4px 12px}.alert .level{grid-row:1;grid-column:1}.alert .when{grid-row:1;grid-column:2}.alert .title{grid-column:1/-1}.alert .who{grid-column:1}.alert .count{grid-column:2}nav a{padding:12px 4px 9px;font-size:13px}}')
 
 def bars(values, label):
     """Inline SVG bar chart; no scripts and no external files."""
@@ -278,7 +300,7 @@ def ips_history_view(query="", root=None):
     except (OSError,ValueError,TypeError):
         return "<p>IPS history unavailable / História IPS nedostupná</p>"
 
-def page(accept_language="",history_query="",controls_html="", *, settings_token="", alert_params=("important","","24h"), alert_token=""):
+def page(accept_language="",history_query="",controls_html="", *, settings_token="", alert_params=("important","","24h"), alert_token="", device_params=("all",""), scan_token="", scan_message=""):
     opts, sel = settings(accept_language)
     sk = opts["language"] == "sk"
     theme = Selection(ROOT / "status/theme", "auto").read()
@@ -305,7 +327,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     extras = "".join('<label><input type="checkbox" name="extra" form="settings-form" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed" form="settings-form">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" form="settings-form" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.17.1")),
+    rows = [(t("Version","Verzia"), status.get("version","0.18.0")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
@@ -328,6 +350,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
             (t("MQTT integration","Integrácia MQTT"), t("Optional","Voliteľná"))]
     alerts_html = runpy.run_path(str(HERE / "alert-view-v017.py"))["render"](t,e,lambda v: format(v,",").replace(",","\u00a0"),ROOT,alert_params,alert_token,
         resolve=lambda addresses: names.lookup(ROOT,addresses), nameable=device_names["local_ip"])
+    devices_html = network_scanner["render"](t,e,ROOT,device_params,scan_token,device_names["read"](ROOT),scan_message,alert_token)
     save_button = '<button type="submit" form="settings-form">'+t("Save settings","Uložiť nastavenia")+'</button>'
     admin_only = '<p class="muted">'+t("Changes are available to administrators only.","Zmeny môže robiť iba správca.")+'</p>'
     settings_html = admin_only
@@ -390,7 +413,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
         f'<img src="./logo-{logo_lang}.png" width="1600" height="960" loading="lazy" alt="{e(logo_alt)}"></picture>'
         '<b>HACZE SCUTELIS</b><div>Network Security for Home Assistant</div>'+contacts+'</div>')
     nav = "".join('<a href="#'+anchor+'">'+t(en,sk_label)+'</a>' for anchor,en,sk_label in
-        (("overview","Overview","Prehľad"),("history","Alerts","Incidenty"),("rules","Rules","Pravidlá"),("ips","IPS","IPS"),("settings","Settings","Nastavenia")))
+        (("overview","Overview","Prehľad"),("devices","Devices","Zariadenia"),("history","Alerts","Incidenty"),("rules","Rules","Pravidlá"),("ips","IPS","IPS"),("settings","Settings","Nastavenia")))
     overview_html = ('<div class="tab" id="overview"><h2>'+t("Overview","Prehľad")+'</h2><p><span class="pill'+("" if capture["live_capture"] else " off")+'">'+e(state)+'</span> <span class="muted">'+t("Last alert","Posledný incident")+': '+e(events.get("last_alert"))+'</span></p>'
         '<div class="grid">'+cards+'</div><div class="grid wide"><section class="box"><h3>'+t("General statistics","Všeobecné štatistiky")+'</h3>'+general_html+'</section>'
         '<section class="box"><h3>'+t("Top sources, last 24 hours","Najčastejšie zdroje za 24 hodín")+'</h3>'+sources_html+'</section></div>'
@@ -398,6 +421,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     return ('<!doctype html><html data-theme="'+theme+'" lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>HACZE SCUTELIS</title><link rel="icon" href="./favicon.ico" type="image/x-icon"><style>'+STYLE+'</style>'
             '<body><header><nav>'+nav+'</nav>'+contact+'</header><main>'+overview_html
+            +'<div class="tab" id="devices"><section class="box"><h2>'+t("Devices","Zariadenia")+'</h2>'+devices_html+'</section></div>'
             +'<div class="tab" id="history"><section class="box"><h2>'+t("Alerts","Incidenty")+'</h2>'+alerts_html+'</section></div>'
             +'<div class="tab" id="rules"><section class="box"><h2>'+t("Rules","Pravidlá")+'</h2>'+rules_html+'</section></div>'
             +'<div class="tab" id="ips"><section class="box scroll"><h2>'+t("IPS control","Ovládanie IPS")+'</h2><p>'+t("Inline activation requires verified interfaces, administrator authorization and explicit confirmation.","Aktivácia inline IPS vyžaduje overené rozhrania, oprávnenie administrátora a výslovné potvrdenie.")+'</p>'+ips_html+'</section><section class="box scroll" id="ips-history"><h2>IPS history / História IPS</h2>'+ips_history_html+'</section></div>'
@@ -674,13 +698,18 @@ class Handler(BaseHTTPRequestHandler):
             if len(body)!=n:
                 return self.send(400,"Invalid request")
             form=parse_qs(body.decode("utf-8"),max_num_fields=120,keep_blank_values=True,strict_parsing=True,errors="strict")
-            if set(form)-({"alert_token","av","ap","aq","ip","label"} if rename else {"alert_token","av","ap","aq","hide","show","confirm"}) or any(len(v)!=1 for k,v in form.items() if k!="confirm"):
+            if set(form)-({"alert_token","av","ap","aq","ip","label","back"} if rename else {"alert_token","av","ap","aq","hide","show","confirm"}) or any(len(v)!=1 for k,v in form.items() if k!="confirm"):
                 return self.send(400,"Invalid fields")
             if not secrets.compare_digest(form.get("alert_token",[""])[0].encode(),expected_token.encode()):
                 return self.send(403,"Forbidden")
             if rename:
                 params=alert_view["parse_params"]({k:form[k] for k in ("av","ap","aq") if k in form})
                 device_names["save"](ROOT,form.get("ip",[""])[0],form.get("label",[""])[0])
+                if form.get("back")==["devices"]:
+                    self.send_response(303)
+                    self.send_header("Location","./#devices")
+                    self.end_headers()
+                    return
                 return self.back_to_alerts(params)
             actions=[k for k in ("hide","show") if k in form]
             if len(actions)!=1:
@@ -701,6 +730,36 @@ class Handler(BaseHTTPRequestHandler):
             self.back_to_alerts(params)
         except (ValueError, OSError, UnicodeError):
             self.send(400,"Unable to save")
+    def scan_post(self):
+        identity, expected_token = self.admin_context("scan")
+        if not identity:
+            return self.send(403,"Forbidden")
+        try:
+            if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                return self.send(415,"Unsupported content type")
+            lengths=self.headers.get_all("Content-Length",[])
+            if len(lengths)!=1 or self.headers.get("Transfer-Encoding") is not None or not lengths[0].isascii() or not lengths[0].isdigit():
+                return self.send(400,"Invalid request")
+            n=int(lengths[0])
+            if not 0 < n <= 512:
+                return self.send(400,"Invalid request")
+            form=parse_qs(self.rfile.read(n).decode("utf-8"),max_num_fields=1,strict_parsing=True,errors="strict")
+            if set(form)!={"scan_token"} or len(form["scan_token"])!=1:
+                return self.send(400,"Invalid fields")
+            if not secrets.compare_digest(form["scan_token"][0].encode(),expected_token.encode()):
+                return self.send(403,"Forbidden")
+            result=scanner.scan(ROOT)
+            if result=="ok":
+                self.send_response(303)
+                self.send_header("Location","./?dv=all#devices")
+                self.end_headers()
+                return
+            _, alert_token = self.admin_context("alerts")
+            _, settings_token = self.admin_context("settings")
+            self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(),settings_token=settings_token,
+                alert_token=alert_token,scan_token=expected_token,scan_message=result),dashboard=True)
+        except (ValueError, OSError, UnicodeError):
+            self.send(400,"Unable to scan")
     def back_to_alerts(self, params):
         self.send_response(303)
         self.send_header("Location","./?"+urlencode({k:v for k,v in zip(("av","aq","ap"),params) if v})+"#history")
@@ -728,18 +787,25 @@ class Handler(BaseHTTPRequestHandler):
             query=parse_qs(target.query,keep_blank_values=True,max_num_fields=6)
             _, settings_token = self.admin_context("settings")
             _, alert_token = self.admin_context("alerts")
-            if {"av","ap","aq"} & set(query):
+            _, scan_token = self.admin_context("scan")
+            if {"dv","dq"} & set(query):
+                try:
+                    params=network_scanner["parse_params"](query)
+                except ValueError:
+                    return self.send(400,"Invalid filters")
+                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(),settings_token=settings_token,alert_token=alert_token,device_params=params,scan_token=scan_token),dashboard=True)
+            elif {"av","ap","aq"} & set(query):
                 try:
                     params=alert_view["parse_params"](query)
                 except ValueError:
                     return self.send(400,"Invalid filters")
-                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(),settings_token=settings_token,alert_params=params,alert_token=alert_token),dashboard=True)
+                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(),settings_token=settings_token,alert_params=params,alert_token=alert_token,scan_token=scan_token),dashboard=True)
             elif "rule_search" in query:
                 if set(query)!={"rule_search"} or len(query["rule_search"])!=1 or len(query["rule_search"][0])>128:
                     return self.send(400,"Invalid search")
-                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(query["rule_search"][0]),settings_token=settings_token,alert_token=alert_token),dashboard=True)
+                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(query["rule_search"][0]),settings_token=settings_token,alert_token=alert_token,scan_token=scan_token),dashboard=True)
             else:
-                self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls(),settings_token=settings_token,alert_token=alert_token),dashboard=True)
+                self.send(200,page(self.headers.get("Accept-Language",""),target.query,self.ips_controls(),settings_token=settings_token,alert_token=alert_token,scan_token=scan_token),dashboard=True)
         except (OSError, ValueError, TypeError, KeyError):
             self.send(503,"Configuration unavailable / Konfigurácia nedostupná")
     def do_POST(self):
@@ -757,6 +823,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.ips_post(preview=True)
         if self.path == "/ips/approvals":
             return self.ips_post(approvals=True)
+        if self.path == "/scan":
+            return self.scan_post()
         if self.path in ("/alerts","/names"):
             return self.alerts_post(rename=self.path=="/names")
         if self.path != "/":

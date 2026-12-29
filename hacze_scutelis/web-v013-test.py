@@ -57,6 +57,26 @@ with tempfile.TemporaryDirectory() as d:
         conn.close()
         return result
     try:
+        # Network scan: administrators only, one-time token, then the device list.
+        class FakeScanner:
+            calls=0
+            def scan(self,where):
+                FakeScanner.calls+=1
+                return "ok" if FakeScanner.calls==1 else "failed"
+        real_scanner=m["page"].__globals__["scanner"]
+        m["page"].__globals__["scanner"]=FakeScanner()
+        status,body=request(path="/?dv=all")
+        assert status==200 and 'id="devices"' in body
+        scan_token=re.search(r'name="scan_token" value="([0-9a-f]+)"',body).group(1)
+        assert 'name="scan_token"' not in request(path="/?dv=all",identity=user)[1]
+        assert request("POST",{"scan_token":scan_token},path="/scan",identity=user)[0]==403
+        assert request("POST",{"scan_token":"0"*64},path="/scan")[0]==403
+        assert FakeScanner.calls==0
+        assert request("POST",{"scan_token":scan_token},path="/scan")[0]==303
+        status,body=request("POST",{"scan_token":scan_token},path="/scan")
+        assert status==200 and "Skenovanie zlyhalo" in body
+        assert request(path="/?dv=bad")[0]==400
+        m["page"].__globals__["scanner"]=real_scanner
         for method in ("GET","POST","HEAD","OPTIONS","PUT","DELETE"):
             assert request(method,allowed=False)[0]==403
         conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)

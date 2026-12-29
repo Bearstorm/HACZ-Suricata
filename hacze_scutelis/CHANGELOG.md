@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.18.0 · Unreleased / Nevydané
+
+- New Devices tab: scan of the home network on demand, names, maker, model and room from Home Assistant, maker from the IEEE list, own names, new and silent devices. The names are also used in the alert list.
+
+- Nová záložka Zariadenia: skenovanie domácej siete na vyžiadanie, názvy, výrobca, model a miestnosť z Home Assistanta, výrobca zo zoznamu IEEE, vlastné názvy, nové a neodpovedajúce zariadenia. Názvy sa použijú aj v zozname incidentov.
+
 ## 0.17.1 · Unreleased / Nevydané
 
 - The alert detail opens in a window that closes on a click outside it, with Esc or with the close button.

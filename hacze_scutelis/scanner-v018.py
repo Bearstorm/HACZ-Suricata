@@ -1,0 +1,402 @@
+"""Home network inventory: who answers on the local network and what Home Assistant knows about it.
+
+The scan sends one empty UDP datagram to every address of the home subnet. That makes the kernel ask
+for the hardware address (ARP); no ports are probed and nothing is logged in to. It runs only when an
+administrator presses the button.
+"""
+import csv
+import fcntl
+import html
+import ipaddress
+import json
+import os
+import re
+import socket
+import struct
+import tempfile
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlencode
+
+PRIVATE = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+MAX_DEVICES = 2000
+COOLDOWN = 20
+VIEWS = ("all", "unknown", "new", "offline")
+VENDOR_FILES = ("/usr/share/ieee-data/oui.csv", "/usr/share/ieee-data/mam.csv", "/usr/share/ieee-data/oui36.csv")
+MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\Z")
+
+# Read only: name, maker, model, room, hardware addresses and entity types of devices known to HA.
+TEMPLATE = (
+    "{%- set out = namespace(list=[]) -%}"
+    "{%- for d in states | map(attribute='entity_id') | map('device_id') | reject('none') | unique -%}"
+    "{%- set macs = (device_attr(d,'connections') or []) | list | selectattr('0','eq','mac') | map(attribute='1') | list -%}"
+    "{%- set url = device_attr(d,'configuration_url') | string -%}"
+    "{%- if macs or url.startswith('http') -%}"
+    "{%- set out.list = out.list + [{'name': device_attr(d,'name_by_user') or device_attr(d,'name'),"
+    " 'maker': device_attr(d,'manufacturer'), 'model': device_attr(d,'model'), 'area': area_name(d),"
+    " 'macs': macs, 'url': url if url.startswith('http') else None,"
+    " 'domains': device_entities(d) | map('regex_replace','[.].*$','') | unique | list}] -%}"
+    "{%- endif -%}"
+    "{%- endfor -%}"
+    "{{ out.list | to_json }}"
+)
+
+# First match wins: the most telling entity type of a device.
+KINDS = (("camera", "Camera", "Kamera"), ("vacuum", "Vacuum cleaner", "Vysávač"),
+         ("media_player", "TV or speaker", "TV alebo reproduktor"), ("climate", "Heating or cooling", "Kúrenie alebo klíma"),
+         ("lock", "Lock", "Zámok"), ("fan", "Fan or air purifier", "Ventilátor alebo čistička"),
+         ("cover", "Blind or gate", "Roleta alebo brána"), ("light", "Light", "Svetlo"),
+         ("switch", "Switch or socket", "Vypínač alebo zásuvka"))
+FIXED_KINDS = {"self": ("Home Assistant", "Home Assistant"), "router": ("Router", "Router")}
+
+
+def private(value):
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    return str(address) if address.version == 4 and any(address in n for n in PRIVATE) else None
+
+
+def mac_of(value):
+    value = str(value or "").strip().lower().replace("-", ":")
+    return value if MAC.match(value) and value not in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff") else None
+
+
+def default_route(path="/proc/net/route"):
+    """(interface, gateway) of the preferred IPv4 default route, or (None, None)."""
+    best = None
+    try:
+        for line in Path(path).read_text().splitlines()[1:]:
+            fields = line.split()
+            if len(fields) > 7 and fields[1] == "00000000" and fields[7] == "00000000":
+                gateway = socket.inet_ntoa(struct.pack("<I", int(fields[2], 16)))
+                if best is None or int(fields[6]) < best[0]:
+                    best = (int(fields[6]), fields[0], gateway)
+    except (OSError, ValueError, struct.error):
+        pass
+    return (best[1], best[2]) if best else (None, None)
+
+
+def interface_address(name):
+    """(address, netmask) of an interface."""
+    request = struct.pack("256s", name.encode()[:15])
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        return tuple(socket.inet_ntoa(fcntl.ioctl(probe.fileno(), code, request)[20:24]) for code in (0x8915, 0x891B))
+
+
+def home_network():
+    interface, gateway = default_route()
+    if not interface:
+        raise OSError("no default route")
+    address, netmask = interface_address(interface)
+    if not private(address):
+        raise OSError("not a home network")
+    network = ipaddress.ip_network(address + "/" + netmask, strict=False)
+    if network.prefixlen < 22:  # larger networks: only the neighbourhood of this computer
+        network = ipaddress.ip_network(address + "/24", strict=False)
+    try:
+        own_mac = mac_of(Path("/sys/class/net/" + interface + "/address").read_text())
+    except OSError:
+        own_mac = None
+    return {"interface": interface, "gateway": gateway, "address": address, "mac": own_mac, "network": str(network)}
+
+
+def sweep(network, pause=0.004, settle=2.0):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        sender.setblocking(False)
+        for host in ipaddress.ip_network(network).hosts():
+            try:
+                sender.sendto(b"", (str(host), 9))
+            except OSError:
+                pass
+            time.sleep(pause)
+    time.sleep(settle)
+
+
+def neighbours(interface, network, path="/proc/net/arp"):
+    """IP to hardware address of every neighbour that answered."""
+    found = {}
+    net = ipaddress.ip_network(network)
+    for line in Path(path).read_text().splitlines()[1:]:
+        fields = line.split()
+        if len(fields) < 6 or fields[5] != interface:
+            continue
+        ip, mac = private(fields[0]), mac_of(fields[3])
+        try:
+            complete = int(fields[2], 16) & 2
+        except ValueError:
+            continue
+        if ip and mac and complete and ipaddress.ip_address(ip) in net:
+            found[ip] = mac
+    return found
+
+
+def vendors(macs, files=VENDOR_FILES):
+    """Maker registered for the beginning of each hardware address (IEEE list shipped in the image)."""
+    wanted = {}
+    for mac in macs:
+        digits = mac.replace(":", "").upper()
+        for length in (9, 7, 6):
+            wanted.setdefault(digits[:length], []).append((length, mac))
+    best = {}
+    for name in files:
+        try:
+            with open(name, newline="", encoding="utf-8", errors="replace") as stream:
+                for row in csv.reader(stream):
+                    if len(row) > 2 and row[1] in wanted:
+                        for length, mac in wanted[row[1]]:
+                            if length == len(row[1]) and length > best.get(mac, (0, ""))[0] and row[2] != "IEEE Registration Authority":
+                                best[mac] = (length, " ".join(row[2].split())[:60])
+        except OSError:
+            continue
+    return {mac: value for mac, (_, value) in best.items()}
+
+
+def random_mac(mac):
+    """Locally administered addresses are made up by the device (phone privacy, containers)."""
+    return bool(int(mac[:2], 16) & 2)
+
+
+def _text(value):
+    return " ".join("".join(c for c in str(value or "") if c.isprintable()).split())[:60]
+
+
+def home_assistant(records):
+    """Index Home Assistant devices by hardware address and by the address of their settings page."""
+    by_mac, by_ip = {}, {}
+    for record in records if isinstance(records, list) else []:
+        if not isinstance(record, dict) or not _text(record.get("name")):
+            continue
+        domains = [str(d) for d in record.get("domains") or [] if isinstance(d, str)]
+        kind = next((k for k, _, _ in KINDS if k in domains), "")
+        info = {"name": _text(record.get("name")), "maker": _text(record.get("maker")),
+                "model": _text(record.get("model")), "area": _text(record.get("area")), "kind": kind}
+        rank = -next((i for i, (k, _, _) in enumerate(KINDS) if k == kind), len(KINDS))
+        keys = [(by_mac, mac_of(m)) for m in record.get("macs") or []]
+        match = re.match(r"https?://([0-9.]{7,15})(?=[:/]|\Z)", str(record.get("url") or ""))
+        if match:
+            keys.append((by_ip, private(match.group(1))))
+        for index, key in keys:
+            if key and (key not in index or rank > index[key][0]):
+                index[key] = (rank, info)
+    return {k: v for k, (_, v) in by_mac.items()}, {k: v for k, (_, v) in by_ip.items()}
+
+
+def path_of(root):
+    return Path(root) / "status/devices.json"
+
+
+def load(root):
+    try:
+        value = json.loads(path_of(root).read_text())
+        if isinstance(value, dict) and isinstance(value.get("devices"), dict):
+            value["devices"] = {m: d for m, d in value["devices"].items()
+                                if mac_of(m) == m and isinstance(d, dict) and private(d.get("ip"))}
+            return value
+    except (OSError, ValueError):
+        pass
+    return {"devices": {}}
+
+
+def store(root, value):
+    path = path_of(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".devices-")
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(value, stream)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def merge(previous, found, known, network, now, maker_of=vendors):
+    """Combine one scan with what was seen before and with Home Assistant."""
+    by_mac, by_ip = known
+    devices = dict(previous.get("devices", {}))
+    first_scan = not previous.get("scanned")
+    for device in devices.values():
+        device["online"] = False
+        device["new"] = False
+    makers = maker_of(list(found.values()))
+    seen = {}
+    for ip, mac in sorted(found.items(), key=lambda item: ipaddress.ip_address(item[0])):
+        seen.setdefault(mac, ip)  # one adapter with several addresses is one device
+    for mac, ip in seen.items():
+        old = devices.get(mac)
+        info = by_mac.get(mac) or by_ip.get(ip) or {}
+        kind = "self" if ip == network.get("address") else "router" if ip == network.get("gateway") else info.get("kind", "")
+        devices[mac] = {
+            "ip": ip, "online": True, "new": old is None and not first_scan,
+            "first": old.get("first", now) if old else now, "last": now,
+            "name": info.get("name", ""), "model": info.get("model", ""), "area": info.get("area", ""),
+            "maker": info.get("maker") or makers.get(mac, ""), "kind": kind, "known": bool(info),
+        }
+    if len(devices) > MAX_DEVICES:
+        keep = sorted(devices, key=lambda m: devices[m].get("last", 0), reverse=True)[:MAX_DEVICES]
+        devices = {m: devices[m] for m in keep}
+    return {"scanned": now, "network": network.get("network"), "devices": devices}
+
+
+class Scanner:
+    def __init__(self, records, network=home_network, probe=sweep, table=neighbours, makers=vendors, clock=time.time):
+        self.records, self.network, self.probe, self.table = records, network, probe, table
+        self.makers, self.clock = makers, clock
+        self.lock = threading.Lock()
+
+    def scan(self, root):
+        """Returns "ok", "busy" or "failed"; the previous list survives a failure."""
+        if not self.lock.acquire(blocking=False):
+            return "busy"
+        try:
+            previous = load(root)
+            now = int(self.clock())
+            if 0 <= now - previous.get("scanned", 0) < COOLDOWN:
+                return "busy"
+            network = self.network()
+            self.probe(network["network"])
+            found = self.table(network["interface"], network["network"])
+            if network.get("mac"):
+                found[network["address"]] = network["mac"]
+            try:
+                records = self.records()
+            except Exception:  # without Home Assistant the list is still useful
+                records = None
+            result = merge(previous, found, home_assistant(records), network, now, self.makers)
+            result["home"] = bool(records)
+            store(root, result)
+            return "ok"
+        except (OSError, ValueError, KeyError):
+            return "failed"
+        finally:
+            self.lock.release()
+
+
+def names_by_ip(root):
+    """Names Home Assistant gave to scanned devices, for the alert list."""
+    result = {}
+    for device in sorted(load(root)["devices"].values(), key=lambda d: d.get("last", 0)):
+        name = "Home Assistant" if device.get("kind") == "self" else _text(device.get("name"))
+        if name:
+            result[device["ip"]] = name
+    return result
+
+
+def parse_params(fields):
+    if set(fields) - {"dv", "dq"} or any(len(v) != 1 for v in fields.values()):
+        raise ValueError("invalid filters")
+    view = fields.get("dv", ["all"])[0]
+    search = fields.get("dq", [""])[0]
+    if view not in VIEWS or len(search) > 100:
+        raise ValueError("invalid filters")
+    return view, search
+
+
+def render(t, e, root, params=("all", ""), token="", typed=None, message="", name_token=""):
+    view, search = params
+    data = load(root)
+    typed = typed or {}
+    kinds = {k: t(en, sk) for k, en, sk in KINDS}
+    kinds.update({k: t(*v) for k, v in FIXED_KINDS.items()})
+
+    def link(**changes):
+        values = {"dv": view, "dq": search}
+        values.update(changes)
+        return "./?" + urlencode({k: v for k, v in values.items() if v}) + "#devices"
+
+    def when(value):
+        try:
+            return datetime.fromtimestamp(value).strftime("%d.%m. %H:%M")
+        except (TypeError, ValueError, OverflowError, OSError):
+            return "—"
+
+    out = ""
+    if message == "failed":
+        out += '<p role="alert">' + t("The scan failed. No home network was found.",
+                                       "Skenovanie zlyhalo. Nenašla sa domáca sieť.") + "</p>"
+    elif message == "busy":
+        out += '<p role="status">' + t("A scan has just run. Try again in a moment.",
+                                        "Skenovanie práve prebehlo. Skús to o chvíľu.") + "</p>"
+    if token:
+        out += ('<form method="post" action="./scan"><input type="hidden" name="scan_token" value="' + e(token) + '">'
+                '<button type="submit">' + t("Scan network", "Skenovať sieť") + "</button></form>")
+    if not data.get("scanned"):
+        return out + ('<p class="muted">' + t(
+            "No scan yet. Scanning asks every address in your home network whether someone is there. It does not probe ports or change anything.",
+            "Zatiaľ sa neskenovalo. Skener sa opýta každej adresy v tvojej domácej sieti, či tam niekto je. Neskúša porty a nič nemení.") + "</p>")
+    rows = []
+    for mac, device in data["devices"].items():
+        ip = device["ip"]
+        mine = typed.get(ip) if device.get("online") else None
+        maker = _text(device.get("maker"))
+        kind = kinds.get(device.get("kind"), "")
+        if not maker and random_mac(mac):
+            maker = t("Private (random) address", "Súkromná (náhodná) adresa")
+        name = mine or ("Home Assistant" if device.get("kind") == "self" else _text(device.get("name")))
+        unknown = not (name or device.get("kind") == "router")
+        rows.append({"mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
+    test = {"all": lambda r: r["device"].get("online"), "unknown": lambda r: r["device"].get("online") and r["unknown"],
+            "new": lambda r: r["device"].get("new"), "offline": lambda r: not r["device"].get("online")}
+    labels = {"all": t("Online", "Pripojené"), "unknown": t("Unknown", "Neznáme"), "new": t("New", "Nové"),
+              "offline": t("Not responding", "Neodpovedajú")}
+    out += '<p class="muted">' + t("Last scan", "Posledné skenovanie") + ": " + e(when(data["scanned"])) + " · " + e(data.get("network")) + "</p>"
+    if not data.get("home", True):
+        out += '<p role="status">' + t("Home Assistant did not answer, so names from it are missing.",
+                                        "Home Assistant neodpovedal, preto chýbajú názvy z neho.") + "</p>"
+    out += ('<form class="filters" method="get" action="./#devices"><input type="hidden" name="dv" value="' + e(view) + '">'
+            '<input type="search" name="dq" maxlength="100" value="' + e(search) + '" aria-label="' + t("Search", "Hľadať")
+            + '" placeholder="' + t("Search name, IP, maker or room…", "Hľadať názov, IP, výrobcu alebo miestnosť…") + '">'
+            '<button type="submit">' + t("Search", "Hľadať") + "</button></form>")
+    out += '<p class="chips">' + "".join(
+        '<a href="' + e(link(dv=v)) + '"' + (' class="on" aria-current="true"' if v == view else "") + ">" + e(labels[v])
+        + " (" + str(sum(1 for r in rows if test[v](r))) + ")</a>" for v in VIEWS) + "</p>"
+    needle = search.strip().lower()
+    shown = [r for r in rows if test[view](r) and (not needle or needle in " ".join(
+        [r["ip"], r["mac"], r["name"], r["kind"], r["maker"], r["device"].get("model", ""), r["device"].get("area", "")]).lower())]
+    shown.sort(key=lambda r: ipaddress.ip_address(r["ip"]))
+    if not shown:
+        out += "<p>" + t("Nothing matches.", "Nič nezodpovedá filtru.") + "</p>"
+    for index, row in enumerate(shown):
+        device = row["device"]
+        if row["name"]:
+            title = row["name"]
+        elif row["device"].get("kind") == "router":
+            title = "Router"
+        else:
+            title = t("Unknown device", "Neznáme zariadenie")
+        about = " · ".join(x for x in (row["kind"] if row["kind"] != title else "", row["maker"]) if x) or "—"
+        source = (t("Recognised from the network", "Rozpoznané zo siete") if device.get("kind") in FIXED_KINDS and not (typed.get(row["ip"]) or device.get("known"))
+                  else t("Your name", "Tvoj názov") if typed.get(row["ip"]) and device.get("online")
+                  else t("Known from Home Assistant", "Známe z Home Assistantu") if device.get("known")
+                  else t("Not in Home Assistant", "Nie je v Home Assistante"))
+        facts = [(t("IP address", "IP adresa"), row["ip"]), (t("Hardware (MAC) address", "Hardvérová (MAC) adresa"), row["mac"]),
+                 (t("Type", "Typ"), row["kind"]), (t("Maker", "Výrobca"), row["maker"]), (t("Model", "Model"), device.get("model")),
+                 (t("Room", "Miestnosť"), device.get("area")), (t("Source of the name", "Odkiaľ to viem"), source),
+                 (t("First seen", "Prvýkrát videné"), when(device.get("first"))), (t("Last seen", "Naposledy videné"), when(device.get("last")))]
+        body = "<table>" + "".join("<tr><th>" + e(k) + "</th><td>" + e(v or "—") + "</td></tr>" for k, v in facts) + "</table>"
+        body += ('<p><a href="' + e("./?" + urlencode({"av": "all", "ap": "all", "aq": row["ip"]}) + "#history") + '">'
+                 + t("Show its alerts", "Zobraziť jeho incidenty") + "</a></p>")
+        if name_token and device.get("online"):
+            body += ('<form class="rename" method="post" action="./names"><input type="hidden" name="alert_token" value="'
+                     + e(name_token) + '"><input type="hidden" name="back" value="devices"><input type="hidden" name="ip" value="' + e(row["ip"]) + '">'
+                     '<input type="text" name="label" maxlength="40" value="' + e(typed.get(row["ip"], "")) + '" placeholder="'
+                     + t("Your name for it", "Tvoj názov pre zariadenie") + '" aria-label="' + t("Name for ", "Názov pre ") + e(row["ip"]) + '">'
+                     '<button type="submit">' + t("Save name", "Uložiť názov") + "</button></form>")
+        target = "device-" + str(index)
+        badge = ('<span class="level new">● ' + t("New", "Nové") + "</span>" if device.get("new")
+                 else '<span class="level">● ' + t("Online", "Pripojené") + "</span>" if device.get("online")
+                 else '<span class="level off">○ ' + t("Silent", "Neodpovedá") + "</span>")
+        out += ('<button type="button" class="alert device" popovertarget="' + target + '">' + badge
+                + '<span class="when">' + e(row["ip"]) + '</span><span class="title">' + e(title) + '</span><span class="who">' + e(about)
+                + '</span><span class="count muted">' + e(device.get("area") or "") + "</span></button>"
+                + '<div class="detail" id="' + target + '" popover><div class="head"><strong>' + e(title) + "</strong>"
+                + '<button type="button" popovertarget="' + target + '" popovertargetaction="hide" aria-label="' + t("Close", "Zavrieť")
+                + '">✕</button></div>' + body + "</div>")
+    out += '<p class="muted">' + t(
+        "Devices in other networks or VLANs and sleeping devices may be missing.",
+        "Zariadenia v iných sieťach či VLAN a spiace zariadenia tu môžu chýbať.") + "</p>"
+    return out
