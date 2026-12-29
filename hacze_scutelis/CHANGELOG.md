@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.17.1 · Unreleased / Nevydané
+
+- The alert detail opens in a window that closes on a click outside it, with Esc or with the close button.
+
+- Detail incidentu sa otvorí v okne, ktoré sa zavrie kliknutím mimo neho, klávesom Esc alebo krížikom.
+
 ## 0.17.0 · Unreleased / Nevydané
 
 - Alerts tab: views with counts (Important, High, Low, All, Hidden), search, period, grouping of identical alerts, plain-language explanations, hide and show again. Device names (your own, from Home Assistant trackers or the local DNS) with search by name. Narrower header on phones.

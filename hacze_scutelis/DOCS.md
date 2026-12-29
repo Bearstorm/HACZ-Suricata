@@ -1,4 +1,4 @@
-# HACZE SCUTELIS 0.17.0
+# HACZE SCUTELIS 0.17.1
 
 ## Log retention / Uchovávanie logov
 

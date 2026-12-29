@@ -229,7 +229,7 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
     levels = {1: ("high", t("High", "Vysoká")), 2: ("medium", t("Medium", "Stredná"))}
     pick = 1 if t("en", "sk") == "sk" else 0
     form_used = False
-    for group in data["groups"]:
+    for index, group in enumerate(data["groups"]):
         level, label = levels.get(group["severity"], ("low", t("Low", "Nízka")))
         known = explain(group["signature"])
         title = (known[0][pick] if known else None) or group["signature"] or "—"
@@ -291,9 +291,14 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
                              '<input type="text" name="label" maxlength="40" value="' + e(names_by_ip.get(address, "")) + '" placeholder="'
                              + t("Name for ", "Názov pre ") + e(address) + '" aria-label="' + t("Name for ", "Názov pre ") + e(address) + '">'
                              '<button type="submit">' + t("Save name", "Uložiť názov") + "</button></form>")
-        out += ('<details class="alert ' + level + '"><summary><span class="when">' + e(when) + '</span><span class="level">● '
-                + label + '</span><span class="title">' + e(title) + '</span><span class="who">' + e(device(source)) + " → " + e(device(destination))
-                + '</span><b class="count">' + number(group["count"]) + "×</b></summary><div>" + body + "</div></details>")
+        # A popover closes on a click anywhere outside it or with Esc, without scripts.
+        target = "alert-" + str(index)
+        out += ('<button type="button" class="alert ' + level + '" popovertarget="' + target + '"><span class="when">' + e(when)
+                + '</span><span class="level">● ' + label + '</span><span class="title">' + e(title) + '</span><span class="who">'
+                + e(device(source)) + " → " + e(device(destination)) + '</span><b class="count">' + number(group["count"]) + "×</b></button>"
+                + '<div class="detail" id="' + target + '" popover><div class="head"><strong>' + e(title) + '</strong>'
+                + '<button type="button" popovertarget="' + target + '" popovertargetaction="hide" aria-label="' + t("Close", "Zavrieť")
+                + '">✕</button></div>' + body + "</div>")
     if form_used:
         out += ('<form id="alert-form" method="post" action="./alerts">'
                 '<input type="hidden" name="alert_token" value="' + e(token) + '">'
