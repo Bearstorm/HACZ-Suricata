@@ -104,4 +104,32 @@ with tempfile.TemporaryDirectory() as d:
                          table=lambda i, n: {"192.168.1.71": "8c:86:dd:02:e2:80"}, makers=lambda m: {}, clock=lambda: clock[0] + 200)
     assert quiet.scan(root) == "ok" and s["load"](root)["home"] is False
 
+with tempfile.TemporaryDirectory() as d:
+    gate = __import__("threading").Event()
+    background = s["Scanner"](lambda: [], network=lambda: {"interface": "eno1", "network": "192.168.1.0/24"},
+                              probe=lambda n: gate.wait(5), table=lambda i, n: {}, makers=lambda m: {})
+    assert background.start(d) == "started" and background.running() and background.start(d) == "busy"
+    assert "Skenujem" in s["render"](t, e, d, token="tok", running=True)
+    gate.set()
+    background.thread.join(5)
+    assert background.last == "ok" and not background.running() and background.start(d) == "busy"
+
+records = [
+    {"name": "Samsung Washer (DA_WM)", "maker": "Samsung", "model": "DA_WM_TP1", "macs": ["aa:00:00:00:00:01"], "domains": ["switch"]},
+    {"name": "Práčka", "model": "26K_REF_LCD", "macs": ["aa:00:00:00:00:02"], "domains": ["switch"]},
+    {"name": "Dreamko", "maker": "Dreametech", "macs": ["aa:00:00:00:00:03"], "domains": ["camera", "vacuum"]},
+    {"name": "Kŕmidlo", "maker": "manufacturer", "model": "model", "macs": ["aa:00:00:00:00:04"], "domains": ["camera"]},
+    {"name": "Chladnička", "maker": "TP-Link", "model": "P110", "macs": ["aa:00:00:00:00:05"], "domains": ["switch"]},
+]
+by_mac = s["home_assistant"](records)[0]
+assert [by_mac["aa:00:00:00:00:0%d" % i]["kind"] for i in range(1, 6)] == ["appliance", "appliance", "vacuum", "camera", "switch"]
+assert by_mac["aa:00:00:00:00:04"]["maker"] == "" and by_mac["aa:00:00:00:00:04"]["model"] == ""
+assert s["guess"]("Hangzhou Hikvision Digital Technology Co.,Ltd.")[1] == "Pravdepodobne kamera"
+assert s["guess"]("Satellite Corp") is None and s["guess"]("TP-Link") is None
+with tempfile.TemporaryDirectory() as d:
+    s["store"](d, {"scanned": 1, "devices": {"aa:00:00:00:00:09": {"ip": "192.168.1.64", "online": True,
+               "maker": "Zhejiang Dahua Technology Co., Ltd.", "kind": "", "name": ""}}})
+    page = s["render"](t, e, d)
+    assert "Pravdepodobne kamera" in page and "odhad podľa výrobcu" in page and "Neznáme (1)" in page
+
 print("HACZE SCUTELIS SCANNER TESTS PASSED")

@@ -1,4 +1,5 @@
 """Filtered, grouped alert list. Reads alerts read-only; hiding only changes what is shown."""
+import ipaddress
 import json
 import os
 import sqlite3
@@ -154,11 +155,18 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
     hidden = {(r["sid"], r.get("source")) for r in read_hidden(root)}
     counts = dict.fromkeys(VIEWS, 0)
     needle = search.strip().lower()
+    try:  # a whole address means that one device, not every address starting the same way
+        address = ipaddress.ip_address(needle)
+    except ValueError:
+        address = None
     found = []
     # Newest groups first, so the lookup budget goes to what is shown.
     names_by_ip = resolve([v for row in rows for v in (row[6], row[7])]) if resolve else {}
     for _, count, stamp, severity, signature, sid, source, destination in rows:
-        if needle:
+        if address:
+            if str(address) not in (source, destination):
+                continue
+        elif needle:
             known = explain(signature)
             titles = " ".join(x for x in known[0] if x) if known else ""
             if needle not in " ".join(str(v) for v in (signature, titles, sid, source, destination,

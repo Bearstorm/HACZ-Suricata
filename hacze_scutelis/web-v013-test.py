@@ -60,9 +60,16 @@ with tempfile.TemporaryDirectory() as d:
         # Network scan: administrators only, one-time token, then the device list.
         class FakeScanner:
             calls=0
-            def scan(self,where):
+            last=""
+            busy=False
+            def running(self):
+                return self.busy
+            def start(self,where):
                 FakeScanner.calls+=1
-                return "ok" if FakeScanner.calls==1 else "failed"
+                if FakeScanner.calls==1:
+                    self.busy=True
+                    return "started"
+                return "busy"
         real_scanner=m["page"].__globals__["scanner"]
         m["page"].__globals__["scanner"]=FakeScanner()
         status,body=request(path="/?dv=all")
@@ -73,8 +80,14 @@ with tempfile.TemporaryDirectory() as d:
         assert request("POST",{"scan_token":"0"*64},path="/scan")[0]==403
         assert FakeScanner.calls==0
         assert request("POST",{"scan_token":scan_token},path="/scan")[0]==303
+        fake=m["page"].__globals__["scanner"]
+        body=request(path="/?dv=all")[1]
+        assert "Skenujem sieť" in body and 'http-equiv="refresh"' in body
+        fake.busy,fake.last=False,"failed"
+        body=request(path="/?dv=all")[1]
+        assert "Skenovanie zlyhalo" in body and 'http-equiv="refresh"' not in body
         status,body=request("POST",{"scan_token":scan_token},path="/scan")
-        assert status==200 and "Skenovanie zlyhalo" in body
+        assert status==200 and "práve prebehlo" in body
         assert request(path="/?dv=bad")[0]==400
         m["page"].__globals__["scanner"]=real_scanner
         for method in ("GET","POST","HEAD","OPTIONS","PUT","DELETE"):

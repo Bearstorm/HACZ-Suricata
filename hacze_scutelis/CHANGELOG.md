@@ -1,5 +1,19 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.18.1 · Unreleased / Nevydané
+
+- The alerts of one device no longer include addresses that only start the same way (.7 and .71).
+
+- Unnamed devices from camera, printer and alarm makers are marked as probable. Washers and fridges are home appliances, a robot vacuum with a camera is a vacuum, placeholder maker texts are ignored.
+
+- Scan network shows that it is working and the list refreshes when the scan ends. Buttons look pressed.
+
+- Incidenty jedného zariadenia už neobsahujú adresy, ktoré sa iba rovnako začínajú (.7 a .71).
+
+- Nepomenované zariadenia výrobcov kamier, tlačiarní a alarmov sa označia ako pravdepodobné. Práčka a chladnička sú domáce spotrebiče, vysávač s kamerou je vysávač, zástupné texty namiesto výrobcu sa ignorujú.
+
+- Skenovanie siete ukazuje, že prebieha, a po skončení sa zoznam obnoví. Tlačidlá viditeľne reagujú na stlačenie.
+
 ## 0.18.0 · Unreleased / Nevydané
 
 - New Devices tab: scan of the home network on demand, names, maker, model and room from Home Assistant, maker from the IEEE list, own names, new and silent devices. The names are also used in the alert list.

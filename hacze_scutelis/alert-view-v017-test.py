@@ -166,4 +166,14 @@ with tempfile.TemporaryDirectory() as d:
     assert result and result["groups"] and result["truncated"]
     print("300k rows, 200k searched: %.2f s" % elapsed)
 
+# A whole IP address selects that device only; a partial one still searches.
+with __import__("tempfile").TemporaryDirectory() as d:
+    root = __import__("pathlib").Path(d); (root/"events").mkdir()
+    db = __import__("sqlite3").connect(root/"events/events.sqlite")
+    db.execute("CREATE TABLE alerts (event_id TEXT PRIMARY KEY,timestamp TEXT,severity INTEGER,signature TEXT,signature_id INTEGER,source_ip TEXT,destination_ip TEXT)")
+    db.executemany("INSERT INTO alerts VALUES (?,?,?,?,?,?,?)", [(str(i),"2026-12-29T10:00:00.000000+0000",3,"x",1,a,b) for i,(a,b) in enumerate([("192.168.1.7","192.168.1.1"),("192.168.1.158","192.168.1.71"),("192.168.1.70","192.168.1.7")])])
+    db.commit(); db.close()
+    q = lambda s: runpy.run_path(str(__import__("pathlib").Path(__file__).with_name("alert-view-v017.py")))["query"](root,"all",s,"all")["counts"]["all"]
+    assert q("192.168.1.7") == 2 and q("192.168.1.71") == 1 and q("192.168.1.") == 3 and q("192.168.1.9") == 0, (q("192.168.1.7"), q("192.168.1."))
+
 print("HACZE_SCUTELIS_ALERT_VIEW_TEST_PASSED")

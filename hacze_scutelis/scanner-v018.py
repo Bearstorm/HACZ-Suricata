@@ -44,11 +44,20 @@ TEMPLATE = (
 )
 
 # First match wins: the most telling entity type of a device.
-KINDS = (("camera", "Camera", "Kamera"), ("vacuum", "Vacuum cleaner", "Vysávač"),
+KINDS = (("vacuum", "Vacuum cleaner", "Vysávač"), ("camera", "Camera", "Kamera"),
+         ("appliance", "Home appliance", "Domáci spotrebič"),
          ("media_player", "TV or speaker", "TV alebo reproduktor"), ("climate", "Heating or cooling", "Kúrenie alebo klíma"),
          ("lock", "Lock", "Zámok"), ("fan", "Fan or air purifier", "Ventilátor alebo čistička"),
          ("cover", "Blind or gate", "Roleta alebo brána"), ("light", "Light", "Svetlo"),
          ("switch", "Switch or socket", "Vypínač alebo zásuvka"))
+# A washer or fridge exposes switches too; its name or model says what it really is.
+APPLIANCE_NAME = re.compile(r"\b(washer|refrigerator|fridge|freezer|dryer|dishwasher|oven)\b", re.I)
+APPLIANCE_MODEL = re.compile(r"^DA_|_REF_")
+# Guesses for devices nobody named, only for makers that mostly build one kind of device.
+GUESSES = ((("hikvision", "dahua"), "Probably a camera", "Pravdepodobne kamera"),
+           (("seiko epson",), "Probably a printer", "Pravdepodobne tlačiareň"),
+           (("satel",), "Probably an alarm system", "Pravdepodobne alarm"))
+PLACEHOLDERS = ("manufacturer", "model", "unknown", "none")
 FIXED_KINDS = {"self": ("Home Assistant", "Home Assistant"), "router": ("Router", "Router")}
 
 
@@ -164,6 +173,17 @@ def _text(value):
     return " ".join("".join(c for c in str(value or "") if c.isprintable()).split())[:60]
 
 
+def known_text(value):
+    """Some integrations fill the field with a word like "manufacturer"."""
+    value = _text(value)
+    return "" if value.lower() in PLACEHOLDERS else value
+
+
+def guess(maker):
+    lower = maker.lower()
+    return next(((en, sk) for words, en, sk in GUESSES if any(re.search(r"\b" + w + r"\b", lower) for w in words)), None)
+
+
 def home_assistant(records):
     """Index Home Assistant devices by hardware address and by the address of their settings page."""
     by_mac, by_ip = {}, {}
@@ -172,8 +192,11 @@ def home_assistant(records):
             continue
         domains = [str(d) for d in record.get("domains") or [] if isinstance(d, str)]
         kind = next((k for k, _, _ in KINDS if k in domains), "")
-        info = {"name": _text(record.get("name")), "maker": _text(record.get("maker")),
-                "model": _text(record.get("model")), "area": _text(record.get("area")), "kind": kind}
+        if kind not in ("vacuum", "camera") and (APPLIANCE_NAME.search(_text(record.get("name")))
+                                                 or APPLIANCE_MODEL.search(_text(record.get("model")))):
+            kind = "appliance"
+        info = {"name": _text(record.get("name")), "maker": known_text(record.get("maker")),
+                "model": known_text(record.get("model")), "area": _text(record.get("area")), "kind": kind}
         rank = -next((i for i, (k, _, _) in enumerate(KINDS) if k == kind), len(KINDS))
         keys = [(by_mac, mac_of(m)) for m in record.get("macs") or []]
         match = re.match(r"https?://([0-9.]{7,15})(?=[:/]|\Z)", str(record.get("url") or ""))
@@ -247,16 +270,43 @@ class Scanner:
         self.records, self.network, self.probe, self.table = records, network, probe, table
         self.makers, self.clock = makers, clock
         self.lock = threading.Lock()
+        self.last, self.thread = "", None
+
+    def running(self):
+        return self.lock.locked()
+
+    def _recent(self, root):
+        return 0 <= int(self.clock()) - load(root).get("scanned", 0) < COOLDOWN
+
+    def start(self, root):
+        """Scan in the background so the page can say that it is working. Returns "started" or "busy"."""
+        if self._recent(root) or not self.lock.acquire(blocking=False):
+            return "busy"
+        self.last = ""
+
+        def work():
+            try:
+                self.last = self._scan(root)
+            finally:
+                self.lock.release()
+
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+        return "started"
 
     def scan(self, root):
         """Returns "ok", "busy" or "failed"; the previous list survives a failure."""
         if not self.lock.acquire(blocking=False):
             return "busy"
         try:
+            return "busy" if self._recent(root) else self._scan(root)
+        finally:
+            self.lock.release()
+
+    def _scan(self, root):
+        try:
             previous = load(root)
             now = int(self.clock())
-            if 0 <= now - previous.get("scanned", 0) < COOLDOWN:
-                return "busy"
             network = self.network()
             self.probe(network["network"])
             found = self.table(network["interface"], network["network"])
@@ -270,10 +320,8 @@ class Scanner:
             result["home"] = bool(records)
             store(root, result)
             return "ok"
-        except (OSError, ValueError, KeyError):
+        except Exception:  # the page must learn that the scan ended
             return "failed"
-        finally:
-            self.lock.release()
 
 
 def names_by_ip(root):
@@ -287,7 +335,7 @@ def names_by_ip(root):
 
 
 def parse_params(fields):
-    if set(fields) - {"dv", "dq"} or any(len(v) != 1 for v in fields.values()):
+    if set(fields) - {"dv", "dq", "dr"} or any(len(v) != 1 for v in fields.values()):
         raise ValueError("invalid filters")
     view = fields.get("dv", ["all"])[0]
     search = fields.get("dq", [""])[0]
@@ -296,7 +344,7 @@ def parse_params(fields):
     return view, search
 
 
-def render(t, e, root, params=("all", ""), token="", typed=None, message="", name_token=""):
+def render(t, e, root, params=("all", ""), token="", typed=None, message="", name_token="", running=False):
     view, search = params
     data = load(root)
     typed = typed or {}
@@ -321,7 +369,12 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
     elif message == "busy":
         out += '<p role="status">' + t("A scan has just run. Try again in a moment.",
                                         "Skenovanie práve prebehlo. Skús to o chvíľu.") + "</p>"
-    if token:
+    if running:
+        out += ('<p role="status" class="scanning"><span class="spinner" aria-hidden="true"></span>'
+                + t("Scanning the network… the list refreshes by itself.", "Skenujem sieť… zoznam sa obnoví sám.") + "</p>")
+        if token:
+            out += '<button type="button" disabled>' + t("Scanning…", "Skenujem…") + "</button>"
+    elif token:
         out += ('<form method="post" action="./scan"><input type="hidden" name="scan_token" value="' + e(token) + '">'
                 '<button type="submit">' + t("Scan network", "Skenovať sieť") + "</button></form>")
     if not data.get("scanned"):
@@ -338,7 +391,11 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
             maker = t("Private (random) address", "Súkromná (náhodná) adresa")
         name = mine or ("Home Assistant" if device.get("kind") == "self" else _text(device.get("name")))
         unknown = not (name or device.get("kind") == "router")
-        rows.append({"mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
+        hint = guess(maker) if unknown else None
+        hint = t(*hint) if hint else ""
+        if hint and not kind:
+            kind = hint + t(" (guessed from the maker)", " (odhad podľa výrobcu)")
+        rows.append({"hint": hint, "mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
     test = {"all": lambda r: r["device"].get("online"), "unknown": lambda r: r["device"].get("online") and r["unknown"],
             "new": lambda r: r["device"].get("new"), "offline": lambda r: not r["device"].get("online")}
     labels = {"all": t("Online", "Pripojené"), "unknown": t("Unknown", "Neznáme"), "new": t("New", "Nové"),
@@ -367,8 +424,9 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
         elif row["device"].get("kind") == "router":
             title = "Router"
         else:
-            title = t("Unknown device", "Neznáme zariadenie")
-        about = " · ".join(x for x in (row["kind"] if row["kind"] != title else "", row["maker"]) if x) or "—"
+            title = row["hint"] or t("Unknown device", "Neznáme zariadenie")
+        shown_kind = "" if row["kind"] == title or row["hint"] else row["kind"]
+        about = " · ".join(x for x in (shown_kind, row["maker"]) if x) or "—"
         source = (t("Recognised from the network", "Rozpoznané zo siete") if device.get("kind") in FIXED_KINDS and not (typed.get(row["ip"]) or device.get("known"))
                   else t("Your name", "Tvoj názov") if typed.get(row["ip"]) and device.get("online")
                   else t("Known from Home Assistant", "Známe z Home Assistantu") if device.get("known")
