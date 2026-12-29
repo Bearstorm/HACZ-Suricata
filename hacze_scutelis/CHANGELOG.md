@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.17.0 · Unreleased / Nevydané
+
+- Alerts tab: views with counts (Important, High, Low, All, Hidden), search, period, grouping of identical alerts, plain-language explanations, hide and show again. Device names (your own, from Home Assistant trackers or the local DNS) with search by name. Narrower header on phones.
+
+- Záložka Incidenty: zobrazenia s počtami (Dôležité, Vysoká, Nízka, Všetky, Skryté), hľadanie, obdobie, spájanie rovnakých upozornení, zrozumiteľné vysvetlenia, skrytie a vrátenie. Názvy zariadení (vlastné, zo sledovačov v Home Assistante alebo z miestneho DNS) a hľadanie podľa nich. Užšia hlavička na mobile.
+
 ## 0.16.1 · Unreleased / Nevydané
 
 - Show the newest 50 high-severity alerts separately; the card on Overview links to them. The contact card closes on a click outside or with Esc.

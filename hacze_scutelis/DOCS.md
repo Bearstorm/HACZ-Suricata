@@ -1,4 +1,4 @@
-# HACZE SCUTELIS 0.16.1
+# HACZE SCUTELIS 0.17.0
 
 ## Log retention / Uchovávanie logov
 
@@ -48,7 +48,7 @@ Host networking and NET_ADMIN/NET_RAW are required for live capture; review perm
 
 ## Capture metrics / Štatistiky zberu
 
-The dashboard shows recent EVE kernel counters for a capture run, loss ratio, packets/s and decoded Mbit/s where available. Rate requires two fresh samples from the same run. A loss ratio of 1% or higher triggers an informational dashboard warning, not blocking or a notification. Refresh the page to update values. The last 50 collected alerts are in insertion order, not necessarily event-time order. IP addresses are visible only through the authenticated Ingress UI. Automatic appearance follows browser preference rather than the independent HA theme.
+The dashboard shows recent EVE kernel counters for a capture run, loss ratio, packets/s and decoded Mbit/s where available. Rate requires two fresh samples from the same run. A loss ratio of 1% or higher triggers an informational dashboard warning, not blocking or a notification. Refresh the page to update values. IP addresses are visible only through the authenticated Ingress UI. Automatic appearance follows browser preference rather than the independent HA theme.
 
 ## Scope
 Laboratory AF_PACKET detection has passed CI. HAOS runtime, permissions, Ingress, MQTT connectivity and physical network coverage require deployment verification. No guarantee of detecting every threat.
@@ -98,3 +98,13 @@ If validation fails the candidate is rejected. A confirmed rollback restores the
 Porovnajte feed s aktívnou snímkou a skontrolujte posledný pokus o aktualizáciu. Aktualizácia feedu nevymení aktívnu snímku. Po každom zásahu obnovte stránku. Samotná detekcia nedokazuje doručenie paketu. Skontrolujte výsledný verdikt aj akciu pravidla. Neznámy stav označuje nedostatok dôkazov.
 
 Pri zlyhaní validácie sa kandidát odmietne. Potvrdený návrat obnoví pôvodnú politiku. Pri neznámom stave skontrolujte audit, proces a úložisko. Núdzovou deaktiváciou pravidiel požiadajte o režim detekcie a nezávisle overte prenos. **Zastavenie Suricaty môže prerušiť komunikáciu.** Pred zastavením, reštartom či návratom verzie obnovte nezávislé spojenie. Obnovu potvrďte až po ukončení predchádzajúceho procesu. V prípade potreby použite iba zodpovedajúcu zálohu SCUTELIS. Po reštarte skontrolujte všetky schválenia.
+
+## Alert list / Zoznam incidentov
+
+Alerts with the same rule, source and destination are shown as one line with a count. The default view shows high and medium severity from the last 24 hours. Search and filters cover the newest 200,000 alerts. Hiding changes only what is displayed: alerts are still recorded and counted on Overview, and can be shown again. High severity can be hidden only for one device after a confirmation. Only administrators can hide. Plain-language explanations exist only for some rule families and are guidance, not a verdict.
+
+Upozornenia s rovnakým pravidlom, zdrojom a cieľom sa zobrazia v jednom riadku s počtom. Predvolene sa ukazuje vysoká a stredná závažnosť za posledných 24 hodín. Hľadanie a filtre pokrývajú najnovších 200 000 incidentov. Skrytie mení iba zobrazenie: incidenty sa naďalej zaznamenávajú, rátajú sa v Prehľade a dajú sa znova zobraziť. Vysokú závažnosť možno skryť iba pre jedno zariadenie po potvrdení. Skrývať môže len správca. Zrozumiteľné vysvetlenia sú zatiaľ iba pre niektoré skupiny pravidiel a sú orientačné.
+
+Device names: a name typed by the administrator wins, then a Home Assistant device tracker that reports an IP address, then a reverse lookup in the local DNS (usually the router). Only home network addresses are looked up. To read tracker names the app requests Home Assistant states and keeps only IP and name in memory. Typed names are stored in the app data.
+
+Názvy zariadení: prednosť má názov zadaný správcom, potom sledovač zariadenia v Home Assistante s IP adresou, potom spätný dopyt v miestnom DNS (zvyčajne router). Vyhľadávajú sa iba adresy domácej siete. Kvôli názvom sledovačov aplikácia načíta stavy z Home Assistanta a v pamäti si ponechá iba IP a názov. Zadané názvy sa ukladajú v údajoch aplikácie.

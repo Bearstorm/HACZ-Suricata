@@ -80,6 +80,8 @@ COPY capture-status-v013.py /capture-status-v013.py
 COPY capture-metrics-v014.py /capture-metrics-v014.py
 
 COPY alert-history-v014.py /alert-history-v014.py
+COPY alert-view-v017.py /alert-view-v017.py
+COPY device-names-v017.py /device-names-v017.py
 
 # Experimental diagnostic modules only; existing IDS entrypoint remains unchanged.
 COPY ips-preflight.py ips-inventory.py ips-inline-config.py ips-rule-policy.py ips-rule-stage.py ips-emergency.py ips-runtime.py ips-launch-plan.py ips-full-config.py ips-process.py ips-start-validation.py ips-owner.py ips-engine-ready.py ips-control.py ips-http-auth.py ips-ingress-auth.py ips-http-dispatch.py ips-http-adapter.py ips-controls-panel.py ips-history.py ips-history-store.py ips-history-panel.py ips-history-collect.py ips-history-service.py ips-notifications.py /opt/hacze_scutelis/ips/

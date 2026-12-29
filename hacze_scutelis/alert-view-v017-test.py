@@ -1,0 +1,169 @@
+"""Filtered alert list: grouping, filters, hiding and the ingress actions around it."""
+import http.client
+import json
+import re
+import runpy
+import sqlite3
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlencode
+
+here = Path(__file__)
+view = runpy.run_path(str(here.with_name("alert-view-v017.py")))
+web = runpy.run_path(str(here.with_name("web-v013.py")))
+named = runpy.run_path(str(here.with_name("device-names-v017.py")))
+# Tests must not depend on the DNS of the machine running them.
+web["names"].dns = lambda ip: None
+now = datetime.now(timezone.utc)
+
+def stamp(minutes):
+    return (now - timedelta(minutes=minutes)).astimezone(timezone(timedelta(hours=1))).strftime("%Y-%m-%dT%H:%M:%S.%f%z")
+
+def fill(root, rows):
+    (root / "events").mkdir(exist_ok=True)
+    db = sqlite3.connect(root / "events/events.sqlite")
+    db.execute("CREATE TABLE IF NOT EXISTS alerts (event_id TEXT PRIMARY KEY,timestamp TEXT,severity INTEGER,signature TEXT,signature_id INTEGER,source_ip TEXT,destination_ip TEXT)")
+    start = db.execute("SELECT count(*) FROM alerts").fetchone()[0]
+    db.executemany("INSERT INTO alerts VALUES (?,?,?,?,?,?,?)", [(str(start + i), *row) for i, row in enumerate(rows)])
+    db.commit()
+    db.close()
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    assert view["query"](root) is None
+    (root / "options.json").write_text(json.dumps({"live_capture": False, "language": "en"}))
+    # Oldest first, as the collector inserts them.
+    fill(root, [(stamp(60 * 24 * 10), 1, "ET MALWARE <script>old</script>", 1, "192.0.2.9", "192.0.2.1")]
+         + [(stamp(300), 3, "SURICATA UDPv4 invalid checksum", 2, "192.0.2.3", "192.0.2.1")] * 5
+         + [(stamp(20), 1, "ET INFO Http Client Body contains passwd= in cleartext", 3, "192.0.2.4", "192.0.2.8")] * 3
+         + [(stamp(10), 2, "ET SCAN example", 4, "192.0.2.5", "192.0.2.1")] * 2)
+
+    data = view["query"](root)
+    assert [g["sid"] for g in data["groups"]] == [4, 3]
+    assert [g["count"] for g in data["groups"]] == [2, 3]
+    assert data["counts"] == {"important": 5, "high": 3, "low": 5, "all": 10, "hidden": 0}
+    assert view["query"](root, period="1h")["counts"]["all"] == 5
+    assert view["query"](root, period="7d")["counts"]["all"] == 10
+    assert view["query"](root, period="all")["counts"]["all"] == 11
+    assert view["query"](root, "all", "192.0.2.3")["counts"]["all"] == 5
+    assert [g["sid"] for g in view["query"](root, "all", "without encryption")["groups"]] == [3]
+    limited = view["query"](root, "all", period="all", window=4)
+    assert limited["truncated"] and limited["counts"]["all"] == 4
+    assert view["explain"]("unknown rule") is None
+
+    view["change_hidden"](root, "hide", 2, None)
+    view["change_hidden"](root, "hide", 3, "192.0.2.4")
+    data = view["query"](root, "hidden")
+    assert data["counts"] == {"important": 2, "high": 0, "low": 0, "all": 2, "hidden": 8}
+    assert {g["scope"] for g in data["groups"]} == {"all", "device"}
+    view["change_hidden"](root, "show", 2, None)
+    view["change_hidden"](root, "show", 3, "192.0.2.4")
+    assert view["read_hidden"](root) == []
+    for bad in (("hide", -1, None), ("hide", 1, "x" * 65), ("delete", 1, None)):
+        try:
+            view["change_hidden"](root, *bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+
+    web["page"].__globals__["ROOT"] = root
+
+    class TestHandler(web["Handler"]):
+        ips_trusted_supervisor = True
+        def setup(self):
+            super().setup()
+            self.client_address = ("172.30.32.2", self.client_address[1])
+
+    admin = {"X-Remote-User-Id": "a" * 32, "X-Remote-User-Groups": "system-admin"}
+    server = web["HTTPServer"](("127.0.0.1", 0), TestHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def request(path="/", fields=None, identity=admin):
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        headers = dict(identity)
+        body = None
+        if fields is not None:
+            body = urlencode(fields, doseq=True)
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        connection.request("GET" if fields is None else "POST", path, body, headers)
+        response = connection.getresponse()
+        result = response.status, response.read().decode(), response.getheader("Location")
+        connection.close()
+        return result
+
+    try:
+        code, page, _ = request("/?av=all&ap=all")
+        assert code == 200 and "<script>" not in page and "&lt;script&gt;old" in page
+        assert "Password sent without encryption" in page and 'id="alert-form"' in page
+        token = re.search(r'name="alert_token" value="([a-f0-9]{64})"', page).group(1)
+        other = request("/?av=all", identity={**admin, "X-Remote-User-Groups": "system-users"})[1]
+        assert "alert_token" not in other and 'name="hide"' not in other
+        for bad in ("/?av=nope", "/?ap=2y", "/?av=all&verdict=all", "/?aq=" + "x" * 101):
+            assert request(bad)[0] == 400, bad
+        base = {"alert_token": token, "av": "all", "ap": "24h"}
+        assert request("/alerts", dict(base, hide="3|192.0.2.4"), identity={})[0] == 403
+        assert request("/alerts", dict(base, alert_token="0" * 64, hide="2|"))[0] == 403
+        # High severity needs a single device and an explicit confirmation.
+        assert request("/alerts", dict(base, hide="3|192.0.2.4"))[0] == 400
+        assert request("/alerts", dict(base, hide="3|", confirm=["3|"]))[0] == 400
+        assert request("/alerts", dict(base, hide="99|"))[0] == 400
+        assert view["read_hidden"](root) == []
+        code, _, location = request("/alerts", dict(base, hide="3|192.0.2.4", confirm=["3|192.0.2.4"]))
+        assert code == 303 and location == "./?av=all&ap=24h#history"
+        assert request("/alerts", dict(base, hide="2|"))[0] == 303
+        assert len(view["read_hidden"](root)) == 2
+        # Naming: administrator only, home addresses only, searchable by name.
+        naming = dict(base, ip="192.0.2.4", label="x")
+        assert request("/names", naming)[0] == 400
+        home = dict(base, ip="192.168.1.20", label="  Kamera\n<dvor> ")
+        assert request("/names", home, identity={})[0] == 403
+        assert request("/names", dict(home, hide="2|"))[0] == 400
+        assert request("/names", home)[0] == 303
+        assert named["read"](root) == {"192.168.1.20": "Kamera<dvor>"}
+        fill(root, [(stamp(1), 1, "ET INFO named device", 7, "192.168.1.20", "192.168.1.8")])
+        page = request("/?av=all&aq=kamera")[1]
+        assert "Kamera&lt;dvor&gt;" in page and "<dvor>" not in page and "ET INFO named device" in page
+        assert 'action="./names"' in page
+        assert 'action="./names"' not in request("/?av=all", identity={**admin, "X-Remote-User-Groups": "system-users"})[1]
+        assert request("/names", dict(home, label=""))[0] == 303
+        assert named["read"](root) == {}
+        hidden = request("/?av=hidden")[1]
+        assert 'name="show" value="3|192.0.2.4"' in hidden and 'name="show" value="2|"' in hidden
+        assert request("/alerts", dict(base, show="2|"))[0] == 303
+        assert len(view["read_hidden"](root)) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+assert named["local_ip"]("192.168.1.5") and not named["local_ip"]("8.8.8.8") and not named["local_ip"]("x")
+assert named["from_states"]([{"entity_id": "device_tracker.a", "attributes": {"ip": "192.168.1.5", "friendly_name": "Phone"}},
+                             {"entity_id": "sensor.b", "attributes": {"ip": "192.168.1.6", "friendly_name": "Nope"}}]) == {"192.168.1.5": "Phone"}
+with tempfile.TemporaryDirectory() as d:
+    def slow(ip):
+        time.sleep(0.6)
+        return "printer"
+    resolver = named["Names"](lambda: 1 / 0, slow, budget=0.05)
+    started = time.monotonic()
+    assert resolver.lookup(Path(d), ["192.168.1.7", "8.8.8.8", None]) == {}
+    assert time.monotonic() - started < 0.4
+    time.sleep(0.8)
+    assert resolver.lookup(Path(d), ["192.168.1.7"]) == {"192.168.1.7": "printer"}
+    named["save"](Path(d), "192.168.1.7", "Office printer")
+    assert resolver.lookup(Path(d), ["192.168.1.7"]) == {"192.168.1.7": "Office printer"}
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    fill(root, [(stamp((300000 - i) / 200), 3 if i % 500 else 2, "rule %d" % (i % 40), i % 40,
+                 "192.0.2.%d" % (i % 50), "192.0.2.1") for i in range(300000)])
+    started = time.monotonic()
+    result = view["query"](root)
+    elapsed = time.monotonic() - started
+    assert result and result["groups"] and result["truncated"]
+    print("300k rows, 200k searched: %.2f s" % elapsed)
+
+print("HACZE_SCUTELIS_ALERT_VIEW_TEST_PASSED")
