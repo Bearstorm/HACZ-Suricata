@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.18.3 · Unreleased / Nevydané
+
+- Devices can be filtered by type. The guess from the maker is shown in the list only for unnamed devices; named ones keep it in the detail.
+
+- Zariadenia sa dajú filtrovať podľa typu. Odhad podľa výrobcu je v zozname iba pri nepomenovaných; pri pomenovaných ostáva v detaile.
+
 ## 0.18.2 · Unreleased / Nevydané
 
 - Many more common makers for the probable type: cameras, printers, 3D printers, alarms, NAS, network equipment, speakers, game consoles, robot vacuums, solar inverters, smart home modules. Home appliances are recognised for all common brands, not one. Tests use made-up data only.

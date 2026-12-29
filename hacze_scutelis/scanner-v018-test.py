@@ -138,4 +138,26 @@ with tempfile.TemporaryDirectory() as d:
     page = s["render"](t, e, d)
     assert "Pravdepodobne kamera" in page and "odhad podľa výrobcu" in page and "Neznáme (1)" in page
 
+with tempfile.TemporaryDirectory() as d:
+    device = lambda ip, maker, name="", kind="": {"ip": ip, "online": True, "maker": maker, "kind": kind, "name": name}
+    s["store"](d, {"scanned": 1, "devices": {
+        "00:00:5e:00:53:10": device("192.168.50.20", "Shelly", "Named plug"),
+        "00:00:5e:00:53:11": device("192.168.50.21", "Reolink Innovation Limited"),
+        "00:00:5e:00:53:12": device("192.168.50.22", "Example", "Porch camera", "camera"),
+        "00:00:5e:00:53:13": device("192.168.50.23", "Example")}})
+    everything = s["render"](t, e, d)
+    row = everything.split("Named plug</span>")[1].split("</span>")[0]
+    assert "Pravdepodobne" not in row and "Shelly" in row and "odhad podľa výrobcu" in everything
+    assert "Kamera (2)" in everything and "Iný prvok inteligentnej domácnosti (1)" in everything and "Neurčený typ (1)" in everything
+    cameras = s["render"](t, e, d, ("all", "", "camera"))
+    assert "Porch camera" in cameras and "192.168.50.21" in cameras and "Named plug" not in cameras and "Pripojené (2)" in cameras
+    assert "dt=camera" in cameras and "Nič nezodpovedá" in s["render"](t, e, d, ("new", "", "camera"))
+    assert s["parse_params"]({"dt": ["none"]}) == ("all", "", "none")
+    try:
+        s["parse_params"]({"dt": ["x"]})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown type accepted")
+
 print("HACZE SCUTELIS SCANNER TESTS PASSED")

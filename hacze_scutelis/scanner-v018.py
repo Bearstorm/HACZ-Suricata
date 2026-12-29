@@ -59,24 +59,31 @@ APPLIANCE_WORD = re.compile(r"\b(washer|washing machine|refrigerator|fridge|free
 GUESSES = (
     (("hikvision", "dahua", "reolink", "axis communications", "amcrest", "foscam", "uniview", "hanwha vision",
       "hanwha techwin", "vivotek", "ezviz", "imou", "mobotix", "arlo", "tiandy", "annke", "lorex", "swann", "instar"),
-     "Probably a camera", "Pravdepodobne kamera"),
+     "Probably a camera", "Pravdepodobne kamera", "camera"),
     (("seiko epson", "brother industries", "kyocera document", "lexmark", "xerox", "ricoh", "pantum", "konica minolta"),
-     "Probably a printer", "Pravdepodobne tlačiareň"),
-    (("bambu lab", "tuozhu", "prusa"), "Probably a 3D printer", "Pravdepodobne 3D tlačiareň"),
+     "Probably a printer", "Pravdepodobne tlačiareň", "printer"),
+    (("bambu lab", "tuozhu", "prusa"), "Probably a 3D printer", "Pravdepodobne 3D tlačiareň", "printer3d"),
     (("satel", "paradox", "ajax systems", "digital security controls", "jablotron", "risco", "pyronix", "texecom",
-      "visonic"), "Probably an alarm system", "Pravdepodobne alarm"),
-    (("synology", "qnap", "asustor", "terramaster"), "Probably a network storage (NAS)", "Pravdepodobne dátové úložisko (NAS)"),
+      "visonic"), "Probably an alarm system", "Pravdepodobne alarm", "alarm"),
+    (("synology", "qnap", "asustor", "terramaster"), "Probably a network storage (NAS)", "Pravdepodobne dátové úložisko (NAS)", "nas"),
     (("ubiquiti", "mikrotik", "mikrotikls", "routerboard", "zyxel", "netgear"),
-     "Probably network equipment", "Pravdepodobne sieťový prvok"),
-    (("sonos", "bose"), "Probably a speaker", "Pravdepodobne reproduktor"),
-    (("nintendo", "sony interactive"), "Probably a game console", "Pravdepodobne herná konzola"),
-    (("roborock", "irobot", "ecovacs", "dreame"), "Probably a robot vacuum", "Pravdepodobne robotický vysávač"),
-    (("solaredge", "fronius", "sma solar", "goodwe", "growatt"), "Probably a solar inverter", "Pravdepodobne solárny menič"),
-    (("raspberry pi",), "Probably a Raspberry Pi computer", "Pravdepodobne počítač Raspberry Pi"),
-    (("espressif", "tuya", "shelly", "itead"), "Probably a smart home device", "Pravdepodobne prvok inteligentnej domácnosti"),
-    (APPLIANCE_ONLY, "Probably a home appliance", "Pravdepodobne domáci spotrebič"),
+     "Probably network equipment", "Pravdepodobne sieťový prvok", "network"),
+    (("sonos", "bose"), "Probably a speaker", "Pravdepodobne reproduktor", "media_player"),
+    (("nintendo", "sony interactive"), "Probably a game console", "Pravdepodobne herná konzola", "console"),
+    (("roborock", "irobot", "ecovacs", "dreame"), "Probably a robot vacuum", "Pravdepodobne robotický vysávač", "vacuum"),
+    (("solaredge", "fronius", "sma solar", "goodwe", "growatt"), "Probably a solar inverter", "Pravdepodobne solárny menič", "solar"),
+    (("raspberry pi",), "Probably a Raspberry Pi computer", "Pravdepodobne počítač Raspberry Pi", "computer"),
+    (("espressif", "tuya", "shelly", "itead"), "Probably a smart home device", "Pravdepodobne prvok inteligentnej domácnosti", "smart"),
+    (APPLIANCE_ONLY, "Probably a home appliance", "Pravdepodobne domáci spotrebič", "appliance"),
 )
 PLACEHOLDERS = ("manufacturer", "model", "unknown", "none")
+# Types that only a guess can produce; the others come from KINDS.
+GUESSED_KINDS = (("printer", "Printer", "Tlačiareň"), ("printer3d", "3D printer", "3D tlačiareň"),
+                 ("alarm", "Alarm system", "Alarm"), ("nas", "Network storage (NAS)", "Dátové úložisko (NAS)"),
+                 ("network", "Network equipment", "Sieťový prvok"), ("console", "Game console", "Herná konzola"),
+                 ("solar", "Solar inverter", "Solárny menič"), ("computer", "Computer", "Počítač"),
+                 ("smart", "Other smart home device", "Iný prvok inteligentnej domácnosti"))
+TYPES = tuple(k for k, _, _ in KINDS + GUESSED_KINDS) + ("router", "self", "none")
 FIXED_KINDS = {"self": ("Home Assistant", "Home Assistant"), "router": ("Router", "Router")}
 
 
@@ -204,7 +211,7 @@ def made_by(maker, words):
 
 
 def guess(maker):
-    return next(((en, sk) for words, en, sk in GUESSES if made_by(maker, words)), None)
+    return next(((en, sk, key) for words, en, sk, key in GUESSES if made_by(maker, words)), None)
 
 
 def appliance(maker, text):
@@ -362,24 +369,26 @@ def names_by_ip(root):
 
 
 def parse_params(fields):
-    if set(fields) - {"dv", "dq", "dr"} or any(len(v) != 1 for v in fields.values()):
+    if set(fields) - {"dv", "dq", "dr", "dt"} or any(len(v) != 1 for v in fields.values()):
         raise ValueError("invalid filters")
     view = fields.get("dv", ["all"])[0]
     search = fields.get("dq", [""])[0]
-    if view not in VIEWS or len(search) > 100:
+    kind = fields.get("dt", [""])[0]
+    if view not in VIEWS or len(search) > 100 or (kind and kind not in TYPES):
         raise ValueError("invalid filters")
-    return view, search
+    return view, search, kind
 
 
 def render(t, e, root, params=("all", ""), token="", typed=None, message="", name_token="", running=False):
-    view, search = params
+    view, search = params[:2]
+    selected = params[2] if len(params) > 2 else ""
     data = load(root)
     typed = typed or {}
     kinds = {k: t(en, sk) for k, en, sk in KINDS}
     kinds.update({k: t(*v) for k, v in FIXED_KINDS.items()})
 
     def link(**changes):
-        values = {"dv": view, "dq": search}
+        values = {"dv": view, "dq": search, "dt": selected}
         values.update(changes)
         return "./?" + urlencode({k: v for k, v in values.items() if v}) + "#devices"
 
@@ -418,10 +427,12 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
             maker = t("Private (random) address", "Súkromná (náhodná) adresa")
         name = mine or ("Home Assistant" if device.get("kind") == "self" else _text(device.get("name")))
         unknown = not (name or device.get("kind") == "router")
-        hint = "" if kind or device.get("kind") == "router" else t(*(guess(maker) or ("", "")))
+        found = None if kind or device.get("kind") == "router" else guess(maker)
+        hint = t(*found[:2]) if found else ""
+        category = found[2] if found else device.get("kind") or "none"
         if hint:
             kind = hint + t(" (guessed from the maker)", " (odhad podľa výrobcu)")
-        rows.append({"hint": hint, "mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
+        rows.append({"hint": hint, "category": category, "mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
     test = {"all": lambda r: r["device"].get("online"), "unknown": lambda r: r["device"].get("online") and r["unknown"],
             "new": lambda r: r["device"].get("new"), "offline": lambda r: not r["device"].get("online")}
     labels = {"all": t("Online", "Pripojené"), "unknown": t("Unknown", "Neznáme"), "new": t("New", "Nové"),
@@ -430,10 +441,23 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
     if not data.get("home", True):
         out += '<p role="status">' + t("Home Assistant did not answer, so names from it are missing.",
                                         "Home Assistant neodpovedal, preto chýbajú názvy z neho.") + "</p>"
+    types = {k: t(en, sk) for k, en, sk in KINDS + GUESSED_KINDS}
+    types.update({"router": "Router", "self": "Home Assistant", "none": t("Type not determined", "Neurčený typ")})
+    counts = {}
+    for row in rows:
+        if test[view](row):
+            counts[row["category"]] = counts.get(row["category"], 0) + 1
+    order = sorted((k for k in TYPES if counts.get(k) or k == selected), key=lambda k: (k == "none", types[k]))
+    choices = '<option value="">' + t("All types", "Všetky typy") + "</option>" + "".join(
+        '<option value="' + k + '"' + (" selected" if k == selected else "") + ">" + e(types[k]) + " (" + str(counts.get(k, 0)) + ")</option>"
+        for k in order)
+    if selected:
+        rows = [r for r in rows if r["category"] == selected]
     out += ('<form class="filters" method="get" action="./#devices"><input type="hidden" name="dv" value="' + e(view) + '">'
             '<input type="search" name="dq" maxlength="100" value="' + e(search) + '" aria-label="' + t("Search", "Hľadať")
             + '" placeholder="' + t("Search name, IP, maker or room…", "Hľadať názov, IP, výrobcu alebo miestnosť…") + '">'
-            '<button type="submit">' + t("Search", "Hľadať") + "</button></form>")
+            '<select name="dt" aria-label="' + t("Device type", "Typ zariadenia") + '">' + choices + "</select>"
+            '<button type="submit">' + t("Filter", "Filtrovať") + "</button></form>")
     out += '<p class="chips">' + "".join(
         '<a href="' + e(link(dv=v)) + '"' + (' class="on" aria-current="true"' if v == view else "") + ">" + e(labels[v])
         + " (" + str(sum(1 for r in rows if test[v](r))) + ")</a>" for v in VIEWS) + "</p>"
@@ -451,7 +475,7 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
             title = "Router"
         else:
             title = (row["hint"] if row["unknown"] else "") or t("Unknown device", "Neznáme zariadenie")
-        shown_kind = (row["hint"] if row["hint"] != title else "") if row["hint"] else "" if row["kind"] == title else row["kind"]
+        shown_kind = "" if row["hint"] or row["kind"] == title else row["kind"]
         about = " · ".join(x for x in (shown_kind, row["maker"]) if x) or "—"
         source = (t("Recognised from the network", "Rozpoznané zo siete") if device.get("kind") in FIXED_KINDS and not (typed.get(row["ip"]) or device.get("known"))
                   else t("Your name", "Tvoj názov") if typed.get(row["ip"]) and device.get("online")
