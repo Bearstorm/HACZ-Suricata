@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.20.1 · Unreleased / Nevydané
+
+- The port check shows a result card that explains what it means and offers the next step. Saving a setting is confirmed on the page.
+
+- Preverenie portov ukáže kartu s výsledkom, ktorá vysvetlí, čo znamená, a ponúkne ďalší krok. Uloženie nastavenia stránka potvrdí.
+
 ## 0.20.0 · Unreleased / Nevydané
 
 - Optional Home Assistant notification and event `hacze_scutelis_high_alert` for new high severity alerts (off by default).

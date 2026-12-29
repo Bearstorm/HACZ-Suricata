@@ -272,7 +272,7 @@ def parse_params(fields):
     return view, search, period
 
 
-def render(t, e, number, root, params=("important", "", "24h"), token="", resolve=None, nameable=None, notify=None):
+def render(t, e, number, root, params=("important", "", "24h"), token="", resolve=None, nameable=None, notify=None, saved=False):
     view, search, period = params
     data = query(root, view, search, period, resolve=resolve)
 
@@ -298,6 +298,10 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
                     '<option value="' + v + '"' + (" selected" if (v == "1") == notify else "") + ">" + label + "</option>"
                     for v, label in (("0", t("Off", "Vypnuté")), ("1", t("On", "Zapnuté"))))
                 + '</select></label><button type="submit">' + t("Save", "Uložiť") + "</button></form>")
+        if saved:
+            out += ('<p role="status" class="done">✓ ' + t("Saved at ", "Uložené o ") + dates["clock"](datetime.now().timestamp(), t("en", "sk") == "sk") + ". "
+                    + (t("High severity alerts will be announced.", "Na závažné incidenty ťa upozorním.") if notify
+                       else t("Notifications are off.", "Upozorňovanie je vypnuté.")) + "</p>")
     out += ('<form class="filters" method="get" action="./#history">'
            '<input type="search" name="aq" maxlength="100" value="' + e(search) + '" aria-label="' + t("Search", "Hľadať")
            + '" placeholder="' + t("Search device, IP or alert…", "Hľadať zariadenie, IP alebo upozornenie…") + '">'

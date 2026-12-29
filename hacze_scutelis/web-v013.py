@@ -261,7 +261,7 @@ STYLE = (':root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--bar:#fff;--fg:#1c
     'button:active{transform:translateY(2px);border-color:var(--accent);background:var(--line)}button:disabled{opacity:.6;cursor:wait}'
     '.spinner{display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}'
     '.level.new{color:var(--accent);font-weight:600}.device .level{color:var(--good)}.device .level.new{color:var(--accent)}.device .level.off{color:var(--muted)}.detail th{width:40%}@media(min-width:701px){.alert.device{grid-template-columns:110px 130px 1fr 320px 130px}.device .who{text-align:right}}'
-    '.explain{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:12px}.explain p{margin:6px 0 0}.detail button{margin-top:8px}.rename{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.rename input[type=text]{flex:1;min-width:180px;max-width:320px}.rename button{margin:0}.request code{overflow-wrap:anywhere}.schedule{align-items:center}.schedule button{margin:0}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions form{margin:0}'
+    '.explain{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:12px}.explain p{margin:6px 0 0}.detail button{margin-top:8px}.rename{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.rename input[type=text]{flex:1;min-width:180px;max-width:320px}.rename button{margin:0}.request code{overflow-wrap:anywhere}.schedule{align-items:center}.schedule button{margin:0}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions form{margin:0}.done{color:var(--good);font-weight:600}.result{border:2px solid var(--accent);border-radius:10px;padding:14px;margin:12px 0}.result p{margin:8px 0}'
     '@media(max-width:700px){header{padding:0 12px}nav a{padding:14px 8px 11px}.name small{display:none}.name b{font-size:15px}main{padding-left:0;padding-right:0}.alert{grid-template-columns:1fr auto;gap:4px 12px}.alert .level{grid-row:1;grid-column:1}.alert .when{grid-row:1;grid-column:2}.alert .title{grid-column:1/-1}.alert .who{grid-column:1}.alert .count{grid-column:2}nav a{padding:12px 4px 9px;font-size:13px}}')
 
 def bars(values, label):
@@ -333,7 +333,7 @@ def ips_history_view(query="", root=None):
     except (OSError,ValueError,TypeError):
         return "<p>IPS history unavailable / História IPS nedostupná</p>"
 
-def page(accept_language="",history_query="",controls_html="", *, settings_token="", alert_params=("important","","24h"), alert_token="", device_params=("all",""), scan_token="", scan_message=""):
+def page(accept_language="",history_query="",controls_html="", *, settings_token="", alert_params=("important","","24h"), alert_token="", device_params=("all",""), scan_token="", scan_message="", saved=False):
     opts, sel = settings(accept_language)
     sk = opts["language"] == "sk"
     theme = Selection(ROOT / "status/theme", "auto").read()
@@ -367,7 +367,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     extras = "".join('<label><input type="checkbox" name="extra" form="settings-form" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed" form="settings-form">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" form="settings-form" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.20.0")),
+    rows = [(t("Version","Verzia"), status.get("version","0.20.1")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
@@ -391,9 +391,9 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     rows = [(k, dates["day_time"](v,sk) if dates["moment"](v) else v) for k,v in rows]
     alerts_html = runpy.run_path(str(HERE / "alert-view-v017.py"))["render"](t,e,lambda v: format(v,",").replace(",","\u00a0"),ROOT,alert_params,alert_token,
         resolve=lambda addresses: names.lookup(ROOT,addresses), nameable=device_names["local_ip"],
-        notify=bool(notifier["read"](ROOT).get("on")))
+        notify=bool(notifier["read"](ROOT).get("on")), saved=saved)
     devices_html = network_scanner["render"](t,e,ROOT,device_params,scan_token,device_names["read"](ROOT),
-        scan_message or ("failed" if scanner.last=="failed" else ""),alert_token,scanner.running())
+        scan_message or ("failed" if scanner.last=="failed" else ""),alert_token,scanner.running(),saved)
     save_button = '<button type="submit" form="settings-form">'+t("Save settings","Uložiť nastavenia")+'</button>'
     admin_only = '<p class="muted">'+t("Changes are available to administrators only.","Zmeny môže robiť iba správca.")+'</p>'
     settings_html = admin_only
@@ -807,10 +807,7 @@ class Handler(BaseHTTPRequestHandler):
                 if form["every"][0] not in ("0","1","6","24"):
                     return self.send(400,"Invalid interval")
                 network_scanner["set_schedule"](ROOT,int(form["every"][0]),settings(self.headers.get("Accept-Language",""))[0]["language"])
-                self.send_response(303)
-                self.send_header("Location","./#devices")
-                self.end_headers()
-                return
+                return self.redirect("./?dv=all&ok=1&dr="+str(time.monotonic_ns())+"#devices")
             if scanner.running() or scanner.start(ROOT)=="started":
                 self.send_response(303)
                 self.send_header("Location","./?dv=all#devices")
@@ -879,7 +876,7 @@ class Handler(BaseHTTPRequestHandler):
             notifier["enable"](ROOT,form["on"]=="1",settings(self.headers.get("Accept-Language",""))[0]["language"])
         except OSError:
             return self.send(400,"Unable to save")
-        self.redirect("./#history")
+        self.redirect("./?av=important&ok=1#history")
 
     def back_to_alerts(self, params):
         self.send_response(303)
@@ -906,6 +903,7 @@ class Handler(BaseHTTPRequestHandler):
             if target.path!="/" or target.netloc or target.scheme:
                 return self.send(404,"Not found")
             query=parse_qs(target.query,keep_blank_values=True,max_num_fields=6)
+            saved=query.pop("ok",None)==["1"]  # set by the redirect after saving
             _, settings_token = self.admin_context("settings")
             _, alert_token = self.admin_context("alerts")
             _, scan_token = self.admin_context("scan")
@@ -914,13 +912,13 @@ class Handler(BaseHTTPRequestHandler):
                     params=network_scanner["parse_params"](query)
                 except ValueError:
                     return self.send(400,"Invalid filters")
-                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(),settings_token=settings_token,alert_token=alert_token,device_params=params,scan_token=scan_token),dashboard=True)
+                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(),settings_token=settings_token,alert_token=alert_token,device_params=params,scan_token=scan_token,saved=saved),dashboard=True)
             elif {"av","ap","aq"} & set(query):
                 try:
                     params=alert_view["parse_params"](query)
                 except ValueError:
                     return self.send(400,"Invalid filters")
-                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(),settings_token=settings_token,alert_params=params,alert_token=alert_token,scan_token=scan_token),dashboard=True)
+                self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(),settings_token=settings_token,alert_params=params,alert_token=alert_token,scan_token=scan_token,saved=saved),dashboard=True)
             elif "rule_search" in query:
                 if set(query)!={"rule_search"} or len(query["rule_search"])!=1 or len(query["rule_search"][0])>128:
                     return self.send(400,"Invalid search")

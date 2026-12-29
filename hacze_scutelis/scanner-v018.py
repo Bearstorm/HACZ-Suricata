@@ -535,7 +535,21 @@ def parse_params(fields):
     return (view, search, kind) + ((checked,) if checked else ())
 
 
-def render(t, e, root, params=("all", ""), token="", typed=None, message="", name_token="", running=False):
+def device_action(e, token, mac, value, label):
+    return ('<form method="post" action="./device"><input type="hidden" name="scan_token" value="' + e(token)
+            + '"><input type="hidden" name="mac" value="' + e(mac) + '"><input type="hidden" name="action" value="'
+            + value + '"><button type="submit">' + label + "</button></form>")
+
+
+def name_form(t, e, name_token, ip, typed):
+    return ('<form class="rename" method="post" action="./names"><input type="hidden" name="alert_token" value="'
+            + e(name_token) + '"><input type="hidden" name="back" value="devices"><input type="hidden" name="ip" value="' + e(ip) + '">'
+            '<input type="text" name="label" maxlength="40" value="' + e(typed.get(ip, "")) + '" placeholder="'
+            + t("Your name for it", "Tvoj názov pre zariadenie") + '" aria-label="' + t("Name for ", "Názov pre ") + e(ip) + '">'
+            '<button type="submit">' + t("Save name", "Uložiť názov") + "</button></form>")
+
+
+def render(t, e, root, params=("all", ""), token="", typed=None, message="", name_token="", running=False, saved=False):
     view, search = params[:2]
     selected = params[2] if len(params) > 2 else ""
     data = load(root)
@@ -579,6 +593,9 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
                     '<option value="' + str(k) + '"' + (" selected" if k == every else "") + ">" + v + "</option>"
                     for k, v in labels_every.items())
                 + '</select></label><button type="submit">' + t("Save", "Uložiť") + "</button></form>")
+        if saved:
+            out += ('<p role="status" class="done">✓ ' + t("Saved at ", "Uložené o ") + dates["clock"](int(time.time()), slovak) + ". "
+                    + ("" if every else t("Automatic scanning is off.", "Automatické skenovanie je vypnuté.")) + "</p>")
         if every:
             upcoming = dates["clock"](max(data.get("scanned", 0) + every * 3600, int(time.time())), slovak)
             out += '<p role="status">' + t("Automatic scan is on. The next one is at ",
@@ -622,14 +639,32 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
                                         "Home Assistant neodpovedal, preto chýbajú názvy z neho.") + "</p>"
     checked = params[3] if len(params) > 3 else ""
     for row in rows:
-        if row["mac"] == checked and row["probed"]:
-            listed = ", ".join(str(p) + " " + PORTS[p] for p in row["probed"].get("ports", []) if p in PORTS)
-            verdict = port_hint(row["probed"].get("ports", []))
-            out += ('<p role="status"><b>' + e(row["name"] or row["ip"]) + "</b> · " + t("open ports", "otvorené porty") + ": "
-                    + e(listed or t("none of the common ones", "žiadny z bežných"))
-                    + ((" · " + e(t(*verdict[:2]))) if verdict else "")
-                    + ((" · " + t("Telnet sends passwords unencrypted.", "Telnet posiela heslá nešifrovane.")) if 23 in row["probed"].get("ports", []) else "")
-                    + "</p>")
+        if row["mac"] != checked or not row["probed"]:
+            continue
+        ports = row["probed"].get("ports", [])
+        listed = ", ".join(str(p) + " " + PORTS[p] for p in ports if p in PORTS)
+        verdict = port_hint(ports)
+        if verdict:
+            meaning = t(*verdict[:2]) + "."
+        elif ports:
+            meaning = t("These services do not tell what kind of device it is.", "Z týchto služieb sa nedá určiť, aké je to zariadenie.")
+        else:
+            meaning = t("No common service answered. That is usual for phones, sensors and smart plugs and is not a problem by itself.",
+                        "Neodpovedala žiadna bežná služba. Pri telefónoch, senzoroch a smart zásuvkách je to obvyklé a samo osebe to nie je problém.")
+        if 23 in ports:
+            meaning += " " + t("Telnet sends passwords unencrypted.", "Telnet posiela heslá nešifrovane.")
+        title = row["name"] or t("Unknown device", "Neznáme zariadenie")
+        out += ('<div class="result" role="status"><b>✓ ' + t("Check finished", "Preverenie dokončené") + " · " + e(dates["clock"](row["probed"].get("at", 0), slovak))
+                + "</b><p>" + e(title) + " · " + e(row["ip"]) + " · " + e(row["maker"] or "—") + "</p><p>"
+                + t("Open ports", "Otvorené porty") + ": " + e(listed or t("none of the common ones", "žiadny z bežných"))
+                + "</p><p>" + e(meaning) + "</p>")
+        if token and row["device"].get("online"):
+            out += ('<div class="actions">' + device_action(e, token, row["mac"], "forget" if row["trusted"] else "know",
+                    t("I do not know it after all", "Predsa ho nepoznám") if row["trusted"] else t("I know this device", "Poznám toto zariadenie"))
+                    + "</div>")
+        if name_token and row["device"].get("online"):
+            out += name_form(t, e, name_token, row["ip"], typed)
+        out += '<p><a href="' + e(link()) + '">' + t("Close the result", "Zavrieť výsledok") + "</a></p></div>"
     needle = search.strip().lower()
     if needle:  # before counting, so that every number matches what the list shows
         rows = [r for r in rows if needle in " ".join(
@@ -688,23 +723,14 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
         body += ('<p><a href="' + e("./?" + urlencode({"av": "all", "ap": "all", "aq": row["ip"]}) + "#history") + '">'
                  + t("Show its alerts", "Zobraziť jeho incidenty") + "</a></p>")
         if token and device.get("online"):
-            def action(value, label):
-                return ('<form method="post" action="./device"><input type="hidden" name="scan_token" value="' + e(token)
-                        + '"><input type="hidden" name="mac" value="' + e(row["mac"]) + '"><input type="hidden" name="action" value="'
-                        + value + '"><button type="submit">' + label + "</button></form>")
-
             body += '<div class="actions">'
             if row["trusted"]:
-                body += action("forget", t("I do not know it after all", "Predsa ho nepoznám"))
+                body += device_action(e, token, row["mac"], "forget", t("I do not know it after all", "Predsa ho nepoznám"))
             elif row["unknown"] or row["device"].get("new"):
-                body += action("know", t("I know this device", "Poznám toto zariadenie"))
-            body += action("probe", t("Check common ports", "Preveriť bežné porty")) + "</div>"
+                body += device_action(e, token, row["mac"], "know", t("I know this device", "Poznám toto zariadenie"))
+            body += device_action(e, token, row["mac"], "probe", t("Check common ports", "Preveriť bežné porty")) + "</div>"
         if name_token and device.get("online"):
-            body += ('<form class="rename" method="post" action="./names"><input type="hidden" name="alert_token" value="'
-                     + e(name_token) + '"><input type="hidden" name="back" value="devices"><input type="hidden" name="ip" value="' + e(row["ip"]) + '">'
-                     '<input type="text" name="label" maxlength="40" value="' + e(typed.get(row["ip"], "")) + '" placeholder="'
-                     + t("Your name for it", "Tvoj názov pre zariadenie") + '" aria-label="' + t("Name for ", "Názov pre ") + e(row["ip"]) + '">'
-                     '<button type="submit">' + t("Save name", "Uložiť názov") + "</button></form>")
+            body += name_form(t, e, name_token, row["ip"], typed)
         target = "device-" + str(index)
         badge = ('<span class="level new">● ' + t("New", "Nové") + "</span>" if device.get("new")
                  else '<span class="level">● ' + t("Online", "Pripojené") + "</span>" if device.get("online")

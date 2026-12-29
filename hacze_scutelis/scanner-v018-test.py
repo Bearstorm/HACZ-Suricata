@@ -223,6 +223,8 @@ with __import__("tempfile").TemporaryDirectory() as d:
     assert s["probe"](d, mac, check=lambda ip, port: asked.append(ip) or port in (23, 9100)) == [23, 9100]
     assert set(asked) == {"192.168.50.40"}
     page = render(("all", "", "", mac))
+    assert "Preverenie dokončené" in page and "Zavrieť výsledok" in page and page.count("Poznám toto zariadenie") == 2
+    assert "Uložené o " in s["render"](lambda en, sk: sk, str, d, token="t", saved=True)
     assert "Pravdepodobne tlačiareň" in page and "podľa portov" in page and "Telnet posiela" in page
     assert s["parse_params"]({"dp": [mac]}) == ("all", "", "", mac)
     for bad in ("00:00:5e:00:53:99", "192.168.50.1"):
