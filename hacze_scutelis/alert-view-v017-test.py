@@ -176,4 +176,20 @@ with __import__("tempfile").TemporaryDirectory() as d:
     q = lambda s: runpy.run_path(str(__import__("pathlib").Path(__file__).with_name("alert-view-v017.py")))["query"](root,"all",s,"all")["counts"]["all"]
     assert q("192.168.50.7") == 2 and q("192.168.50.50") == 1 and q("192.168.50.") == 3 and q("192.168.50.9") == 0, (q("192.168.50.7"), q("192.168.50."))
 
+# The detail shows the recorded request and explains common rule families.
+with __import__("tempfile").TemporaryDirectory() as d:
+    root = Path(d)
+    collector = runpy.run_path(str(here.with_name("incremental-collector-v011.py")))
+    (root / "events").mkdir()
+    log = root / "eve.json"
+    log.write_text(json.dumps({"event_type": "alert", "timestamp": stamp(5), "src_ip": "192.0.2.4", "dest_ip": "192.0.2.8",
+        "alert": {"severity": 1, "signature": "ET WEB_SERVER HTTP Smuggling Attempt", "signature_id": 9},
+        "http": {"hostname": "cam<x>", "http_method": "GET", "url": "/s%0d%0a?pw=secret", "status": 404}}) + "\n")
+    collector["collect"](log, str(root / "events/events.sqlite"))
+    html_ = view["render"](lambda en, sk: sk, lambda v: __import__("html").escape(str(v), True), str, root)
+    assert "Požadovaná adresa" in html_ and "cam&lt;x&gt;/s%0d%0a?" in html_ and "secret" not in html_
+    assert "znak nového riadku" in html_ and "môže skrývať ďalšiu" in html_
+for text, title in (("ET EXPLOIT x", "security flaw"), ("ET DROP Spamhaus", "blocklist"), ("ET TROJAN x", "malware"), ("GPL ICMP PING", "Ping")):
+    assert title in view["explain"](text)[0][0], text
+
 print("HACZE_SCUTELIS_ALERT_VIEW_TEST_PASSED")

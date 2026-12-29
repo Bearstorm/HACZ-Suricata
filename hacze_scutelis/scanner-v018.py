@@ -23,6 +23,8 @@ from urllib.parse import urlencode
 PRIVATE = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 MAX_DEVICES = 2000
 COOLDOWN = 20
+NEW_FOR = 24 * 3600
+SCHEDULES = (0, 1, 6, 24)
 VIEWS = ("all", "unknown", "new", "offline")
 VENDOR_FILES = ("/usr/share/ieee-data/oui.csv", "/usr/share/ieee-data/mam.csv", "/usr/share/ieee-data/oui36.csv")
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\Z")
@@ -276,6 +278,8 @@ def merge(previous, found, known, network, now, maker_of=vendors):
     by_mac, by_ip = known
     devices = dict(previous.get("devices", {}))
     first_scan = not previous.get("scanned")
+    # When the inventory began: whatever appeared later is a newcomer for a day.
+    since = previous.get("since") or min((d.get("first", now) for d in devices.values()), default=now)
     for device in devices.values():
         device["online"] = False
         device["new"] = False
@@ -288,21 +292,27 @@ def merge(previous, found, known, network, now, maker_of=vendors):
         info = by_mac.get(mac) or by_ip.get(ip) or {}
         kind = "self" if ip == network.get("address") else "router" if ip == network.get("gateway") else info.get("kind", "")
         devices[mac] = {
-            "ip": ip, "online": True, "new": old is None and not first_scan,
+            "ip": ip, "online": True, "new": False,
             "first": old.get("first", now) if old else now, "last": now,
             "name": info.get("name", ""), "model": info.get("model", ""), "area": info.get("area", ""),
             "maker": info.get("maker") or makers.get(mac, ""), "kind": kind, "known": bool(info),
         }
+    fresh = [mac for mac in seen if mac not in previous.get("devices", {}) and not first_scan]
+    for device in devices.values():
+        first = device.get("first", now)
+        device["new"] = first > since and now - first < NEW_FOR
     if len(devices) > MAX_DEVICES:
         keep = sorted(devices, key=lambda m: devices[m].get("last", 0), reverse=True)[:MAX_DEVICES]
         devices = {m: devices[m] for m in keep}
-    return {"scanned": now, "network": network.get("network"), "devices": devices}
+    return {"scanned": now, "since": since, "network": network.get("network"), "devices": devices,
+            "fresh": [mac for mac in fresh if mac in devices]}
 
 
 class Scanner:
-    def __init__(self, records, network=home_network, probe=sweep, table=neighbours, makers=vendors, clock=time.time):
+    def __init__(self, records, network=home_network, probe=sweep, table=neighbours, makers=vendors, clock=time.time, announce=None):
         self.records, self.network, self.probe, self.table = records, network, probe, table
         self.makers, self.clock = makers, clock
+        self.announce, self.tried = announce, 0
         self.lock = threading.Lock()
         self.last, self.thread = "", None
 
@@ -327,6 +337,15 @@ class Scanner:
         self.thread = threading.Thread(target=work, daemon=True)
         self.thread.start()
         return "started"
+
+    def tick(self, root):
+        """Start the automatic scan when it is due."""
+        every, now = schedule(root), int(self.clock())
+        # A failing scan is retried at most every ten minutes.
+        if not every or now - load(root).get("scanned", 0) < every * 3600 or now - self.tried < 600:
+            return False
+        self.tried = now
+        return self.start(root) == "started"
 
     def scan(self, root):
         """Returns "ok", "busy" or "failed"; the previous list survives a failure."""
@@ -353,9 +372,54 @@ class Scanner:
             result = merge(previous, found, home_assistant(records), network, now, self.makers)
             result["home"] = bool(records)
             store(root, result)
+            if result["fresh"] and self.announce and schedule(root):
+                try:
+                    self.announce(*notice(result))
+                except Exception:  # the list matters more than the message
+                    pass
             return "ok"
         except Exception:  # the page must learn that the scan ended
             return "failed"
+
+
+def schedule(root):
+    """Hours between automatic scans; 0 means off."""
+    try:
+        value = json.loads((Path(root) / "status/scan-settings.json").read_text())["every"]
+        return value if type(value) is int and value in SCHEDULES else 0
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def set_schedule(root, every):
+    if every not in SCHEDULES:
+        raise ValueError("invalid interval")
+    path = Path(root) / "status/scan-settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"every": every}))
+    os.replace(temporary, path)
+
+
+def notice(data):
+    """Text for Home Assistant about newcomers, and one event per device."""
+    def plain(value):  # names come from the network and the message is rendered as Markdown
+        return re.sub(r"[\[\]()<>`*_#|!\\]", " ", _text(value)).strip()
+
+    events, lines = [], []
+    for mac in data.get("fresh", [])[:20]:
+        d = data["devices"][mac]
+        event = {"ip": d["ip"], "mac": mac, "name": plain(d.get("name")), "maker": plain(d.get("maker")),
+                 "model": plain(d.get("model")), "private_address": random_mac(mac)}
+        events.append(event)
+        about = event["name"] or event["maker"] or ("private address / súkromná adresa" if event["private_address"] else "unknown / neznáme")
+        lines.append("- " + d["ip"] + " · " + about + " · " + mac)
+    total = len(data.get("fresh", []))
+    if total > 10:
+        lines = lines[:10] + ["- … +" + str(total - 10)]
+    message = ("New in your network / Nové v tvojej sieti:\n\n" + "\n".join(lines)
+               + "\n\nHACZE SCUTELIS → Devices / Zariadenia")
+    return message, events
 
 
 def names_by_ip(root):
@@ -413,6 +477,20 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
     elif token:
         out += ('<form method="post" action="./scan"><input type="hidden" name="scan_token" value="' + e(token) + '">'
                 '<button type="submit">' + t("Scan network", "Skenovať sieť") + "</button></form>")
+    every = schedule(root)
+    if token:
+        labels_every = {0: t("Off", "Vypnuté"), 1: t("Every hour", "Každú hodinu"), 6: t("Every 6 hours", "Každých 6 hodín"),
+                        24: t("Once a day", "Raz denne")}
+        out += ('<form class="filters schedule" method="post" action="./scan-every"><input type="hidden" name="scan_token" value="' + e(token)
+                + '"><label>' + t("Scan automatically and tell me about new devices", "Skenovať automaticky a upozorniť na nové zariadenia")
+                + ' <select name="every">' + "".join(
+                    '<option value="' + str(k) + '"' + (" selected" if k == every else "") + ">" + v + "</option>"
+                    for k, v in labels_every.items())
+                + '</select></label><button type="submit">' + t("Save", "Uložiť") + "</button></form>")
+        if every:
+            out += '<p class="muted">' + t(
+                "A new device shows up as a notification in Home Assistant and as the event hacze_scutelis_new_device for your automations.",
+                "Nové zariadenie sa ukáže ako upozornenie v Home Assistante a ako udalosť hacze_scutelis_new_device pre tvoje automatizácie.") + "</p>"
     if not data.get("scanned"):
         return out + ('<p class="muted">' + t(
             "No scan yet. Scanning asks every address in your home network whether someone is there. It does not probe ports or change anything.",

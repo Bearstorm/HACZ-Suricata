@@ -163,4 +163,39 @@ with tempfile.TemporaryDirectory() as d:
     else:
         raise AssertionError("unknown type accepted")
 
+# automatic scan, newcomers and the message about them
+with __import__("tempfile").TemporaryDirectory() as d:
+    clock = [1000000]
+    table = {"192.168.50.20": "00:00:5e:00:53:20"}
+    told = []
+    scanner = s["Scanner"](lambda: None, network=lambda: {"network": "192.168.50.0/24", "interface": "x", "address": "192.168.50.2", "gateway": "192.168.50.1", "mac": ""},
+                           probe=lambda n: None, table=lambda i, n: dict(table), makers=lambda m: {}, clock=lambda: clock[0],
+                           announce=lambda message, events: told.append((message, events)))
+    assert s["schedule"](d) == 0 and scanner.tick(d) is False
+    s["set_schedule"](d, 1)
+    try:
+        s["set_schedule"](d, 5)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("bad interval accepted")
+    assert scanner.tick(d) is True
+    scanner.thread.join(5)
+    assert not told, "the first inventory is not news"
+    table["192.168.50.21"] = "00:00:5e:00:53:21"
+    assert scanner.tick(d) is False
+    clock[0] += 3600
+    assert scanner.tick(d) is True
+    scanner.thread.join(5)
+    assert [x["ip"] for x in told[0][1]] == ["192.168.50.21"] and "192.168.50.21" in told[0][0]
+    assert s["load"](d)["devices"]["00:00:5e:00:53:21"]["new"]
+    clock[0] += 3600
+    assert scanner.scan(d) == "ok" and len(told) == 1, "told once"
+    assert s["load"](d)["devices"]["00:00:5e:00:53:21"]["new"], "new for a day"
+    clock[0] += 86400
+    scanner.scan(d)
+    assert not s["load"](d)["devices"]["00:00:5e:00:53:21"]["new"]
+    hostile = {"fresh": ["00:00:5e:00:53:30"], "devices": {"00:00:5e:00:53:30": {"ip": "192.168.50.30", "name": "[click](http://x)"}}}
+    assert "](" not in s["notice"](hostile)[0]
+
 print("HACZE SCUTELIS SCANNER TESTS PASSED")

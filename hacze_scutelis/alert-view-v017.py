@@ -41,6 +41,70 @@ KNOWN = (
      ("Traffic matched a known malware pattern.", "Prevádzka sa zhoduje so známym vzorom škodlivého softvéru."),
      ("Yes, check it. It can also be a false alarm.", "Áno, prever to. Môže ísť aj o falošný poplach."),
      ("Disconnect the device and check it.", "Odpoj zariadenie od siete a skontroluj ho.")),
+    (('smuggling',), ('Web request that may hide a second one', 'Webová požiadavka, ktorá môže skrývať ďalšiu'),
+     ('A web address contained characters used to slip a second request past a server.', 'Webová adresa obsahovala znaky, ktorými sa dá serveru podstrčiť druhá požiadavka.'),
+     ('Check it. Cameras and smart devices often trigger it with unusual but harmless addresses.', 'Prever to. Kamery a inteligentné zariadenia to často spustia nezvyčajnou, ale neškodnou adresou.'),
+     ('Look at the requested address below. If you do not know the source device, disconnect it.', 'Pozri sa na požadovanú adresu nižšie. Ak zdrojové zariadenie nepoznáš, odpoj ho.')),
+    (('et exploit',), ('Possible attempt to use a security flaw', 'Možný pokus zneužiť bezpečnostnú chybu'),
+     ('Traffic matched a known way of attacking a flaw.', 'Prevádzka sa zhoduje so známym spôsobom útoku na chybu.'),
+     ('Yes, check it. A match does not mean the attack worked.', 'Áno, prever to. Zhoda neznamená, že útok uspel.'),
+     ('Update the destination device and find out who the source is.', 'Aktualizuj cieľové zariadenie a zisti, kto je zdroj.')),
+    (('et web_',), ('Suspicious web request', 'Podozrivá webová požiadavka'),
+     ('A web request looked like an attack on a web service.', 'Webová požiadavka vyzerala ako útok na webovú službu.'),
+     ('Check it, especially when it comes from outside your network.', 'Prever to, najmä ak prichádza zvonka tvojej siete.'),
+     ('Keep the service updated and do not expose it to the internet without need.', 'Udržiavaj službu aktualizovanú a bez potreby ju nesprístupňuj z internetu.')),
+    (('et phishing',), ('Possible fraudulent website', 'Možná podvodná stránka'),
+     ('A device contacted something that looks like phishing.', 'Zariadenie kontaktovalo niečo, čo vyzerá ako phishing.'),
+     ('Yes, if anyone typed a password or card number there.', 'Áno, ak tam niekto zadal heslo alebo číslo karty.'),
+     ('Ask the user of the device and change any password entered there.', 'Opýtaj sa používateľa zariadenia a zmeň heslo, ktoré tam zadal.')),
+    (('trojan',), ('Possible malware communication', 'Možná komunikácia škodlivého softvéru'),
+     ('Traffic matched a known malware pattern.', 'Prevádzka sa zhoduje so známym vzorom škodlivého softvéru.'),
+     ('Yes, check it. It can also be a false alarm.', 'Áno, prever to. Môže ísť aj o falošný poplach.'),
+     ('Disconnect the device and check it.', 'Odpoj zariadenie od siete a skontroluj ho.')),
+    (('coinminer',), ('Possible cryptocurrency mining', 'Možná ťažba kryptomien'),
+     ('Traffic looked like mining of cryptocurrency.', 'Prevádzka vyzerala ako ťažba kryptomien.'),
+     ('Yes, if nobody set this up on purpose.', 'Áno, ak to nikto nenastavil zámerne.'),
+     ('Check which programs run on that device.', 'Skontroluj, aké programy na zariadení bežia.')),
+    (('et adware',), ('Advertising or unwanted software', 'Reklamný alebo nechcený softvér'),
+     ('A device behaved like it has adware or an unwanted program.', 'Zariadenie sa správalo, akoby malo reklamný alebo nechcený program.'),
+     ('Usually not dangerous, but worth cleaning.', 'Zvyčajne nie je nebezpečné, ale oplatí sa to vyčistiť.'),
+     ('Check recently installed apps.', 'Skontroluj naposledy nainštalované aplikácie.')),
+    (('et dos',), ('Possible flood of traffic', 'Možné zahltenie siete'),
+     ('A large or unusual burst of requests was seen.', 'Zaznamenal sa veľký alebo nezvyčajný nával požiadaviek.'),
+     ('Check it if the network or a service is slow.', 'Prever to, ak je sieť alebo služba pomalá.'),
+     ('Find the source device and restart or disconnect it.', 'Nájdi zdrojové zariadenie a reštartuj ho alebo odpoj.')),
+    (('et drop',), ('Contact with an address on a blocklist', 'Kontakt s adresou zo zoznamu blokovaných'),
+     ('One side of the connection is on a list of badly behaved addresses.', 'Jedna strana spojenia je na zozname problémových adries.'),
+     ('From outside it is usually background noise. From your device outward, check it.', 'Zvonka dnu je to zvyčajne bežný šum. Ak sa pripája tvoje zariadenie von, prever to.'),
+     ('Do not leave ports open to the internet without need.', 'Nenechávaj bez potreby otvorené porty do internetu.')),
+    (('et ciarmy',), ('Contact with an address on a blocklist', 'Kontakt s adresou zo zoznamu blokovaných'),
+     ('One side of the connection is on a list of badly behaved addresses.', 'Jedna strana spojenia je na zozname problémových adries.'),
+     ('From outside it is usually background noise. From your device outward, check it.', 'Zvonka dnu je to zvyčajne bežný šum. Ak sa pripája tvoje zariadenie von, prever to.'),
+     ('Do not leave ports open to the internet without need.', 'Nenechávaj bez potreby otvorené porty do internetu.')),
+    (('et tor',), ('Tor network connection', 'Spojenie so sieťou Tor'),
+     ('A connection involved the anonymous Tor network.', 'Spojenie súviselo s anonymnou sieťou Tor.'),
+     ('Fine if someone uses Tor on purpose, otherwise check.', 'V poriadku, ak niekto používa Tor zámerne, inak prever.'),
+     ('Find out which device it is.', 'Zisti, o aké zariadenie ide.')),
+    (('et p2p',), ('File sharing traffic', 'Zdieľanie súborov (P2P)'),
+     ('A device used a peer-to-peer file sharing protocol.', 'Zariadenie použilo protokol na zdieľanie súborov medzi počítačmi.'),
+     ('Not an attack, but you may not want it in your network.', 'Nie je to útok, ale možno to vo svojej sieti nechceš.'),
+     ('Check the programs on that device.', 'Skontroluj programy na tom zariadení.')),
+    (('et remote_access',), ('Remote control software', 'Program na vzdialené ovládanie'),
+     ('A tool for controlling a computer from afar was used.', 'Bol použitý nástroj na ovládanie počítača na diaľku.'),
+     ('Fine if you use it, serious if you do not know about it.', 'V poriadku, ak ho používaš; vážne, ak o ňom nevieš.'),
+     ('Remove it from devices where nobody needs it.', 'Odstráň ho zo zariadení, kde ho nikto nepotrebuje.')),
+    (('et policy',), (None, None),
+     ('Something matched a rule about use of the network, not about an attack.', 'Zhoda s pravidlom o používaní siete, nie o útoku.'),
+     ('Often normal for updates, cloud services and apps.', 'Pri aktualizáciách, cloudových službách a aplikáciách je to často bežné.'),
+     ('Check it only if the device should not do this.', 'Prever to, iba ak by to zariadenie nemalo robiť.')),
+    (('et hunting',), (None, None),
+     ('A broad rule noticed something worth a look.', 'Široké pravidlo si všimlo niečo, na čo sa oplatí pozrieť.'),
+     ('By itself it is weak evidence.', 'Samo osebe je to slabý dôkaz.'),
+     ('Check it only together with other alerts from the same device.', 'Zaoberaj sa tým spolu s ďalšími upozorneniami z toho istého zariadenia.')),
+    (('gpl icmp',), ('Ping or network diagnostics', 'Ping alebo sieťová diagnostika'),
+     ('A device sent a diagnostic network message.', 'Zariadenie poslalo diagnostickú sieťovú správu.'),
+     ('Usually harmless.', 'Zvyčajne neškodné.'),
+     ('Nothing, unless it comes in large amounts.', 'Nič, ak toho nie je veľmi veľa.')),
     (("et info",), (None, None),
      ("An informational rule matched.", "Zhoda s informačným pravidlom."),
      ("It is not by itself a sign of an attack.", "Samo osebe to neznamená útok."),
@@ -148,6 +212,12 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
                 "SELECT max(rowid),count(*),timestamp,severity,substr(signature,1,512),signature_id,"
                 "substr(source_ip,1,64),substr(destination_ip,1,64) FROM alerts WHERE rowid>=? "
                 "GROUP BY signature_id,source_ip,destination_ip,severity ORDER BY 1 DESC", (start,)).fetchall()
+            try:
+                requests = {tuple(r[:3]): r[3:] for r in db.execute(
+                    "SELECT signature_id,source_ip,destination_ip,substr(host,1,100),substr(method,1,10),"
+                    "substr(path,1,200),status,marks FROM alert_context LIMIT 5000")}
+            except sqlite3.OperationalError:  # recorded by an older version
+                requests = {}
         finally:
             db.close()
     except (sqlite3.Error, OSError, OverflowError):
@@ -181,7 +251,8 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
             counts[name] += count
         if view in names:
             found.append({"count": count, "timestamp": stamp, "severity": severity, "signature": signature,
-                          "sid": sid, "source": source, "destination": destination, "scope": scope})
+                          "sid": sid, "source": source, "destination": destination, "scope": scope,
+                          "request": requests.get((sid, source or "", destination or ""))})
     return {"groups": found[:SHOWN], "more": max(0, len(found) - SHOWN), "counts": counts, "truncated": truncated,
             "names": names_by_ip}
 
@@ -265,6 +336,17 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
         else:
             body += '<p class="muted">' + t("No plain-language explanation for this rule yet.",
                                              "Pre toto pravidlo zatiaľ nemáme vysvetlenie.") + "</p>"
+        if group["request"]:
+            host, method, path, status, marks = group["request"]
+            reasons = {"newline": t("It contains an encoded line break, which is what smuggling rules react to.",
+                                    "Obsahuje zakódovaný znak nového riadku, na čo reagujú pravidlá o podstrčení požiadavky."),
+                       "traversal": t("It tries to step out of a folder (../).", "Skúša vystúpiť z priečinka (../).")}
+            body += ('<p class="request"><b>' + t("Requested address", "Požadovaná adresa") + "</b><br><code>"
+                     + e(" ".join(x for x in (method, (host or "") + (path or "")) if x)) + "</code>"
+                     + (" · " + t("answer", "odpoveď") + " " + e(status) if status else "") + "<br>"
+                     + "".join(e(reasons[m]) + "<br>" for m in (marks or "").split(",") if m in reasons)
+                     + '<span class="muted">' + t("Latest example. Passwords and tokens are not stored.",
+                                                  "Posledný príklad. Heslá a tokeny sa neukladajú.") + "</span></p>")
         body += ("<p>" + t("Source", "Zdroj") + ": " + ip(source) + " · " + t("Destination", "Cieľ") + ": " + ip(destination)
                  + "<br><span class=\"muted\">" + e(group["signature"]) + " · SID " + e(group["sid"]) + "</span></p>")
         sid = group["sid"]

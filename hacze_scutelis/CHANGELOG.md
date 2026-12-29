@@ -1,5 +1,13 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.19.0 · Unreleased / Nevydané
+
+- Optional automatic scan (every 1, 6 or 24 hours, off by default) with a Home Assistant notification and the event `hacze_scutelis_new_device` for devices not seen before. "New" now lasts 24 hours.
+- The alert detail shows the requested web address (query and tokens are not stored) and many more rule families have a plain explanation.
+
+- Voliteľné automatické skenovanie (každú 1, 6 alebo 24 hodín, predvolene vypnuté) s upozornením v Home Assistante a udalosťou `hacze_scutelis_new_device` pre zariadenia, ktoré ešte neboli videné. „Nové“ teraz platí 24 hodín.
+- Detail incidentu ukazuje požadovanú webovú adresu (parametre ani tokeny sa neukladajú) a ďalšie skupiny pravidiel majú zrozumiteľné vysvetlenie.
+
 ## 0.18.4 · Unreleased / Nevydané
 
 - The counts in the device list follow the search text.

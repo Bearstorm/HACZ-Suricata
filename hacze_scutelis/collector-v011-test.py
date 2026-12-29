@@ -26,3 +26,20 @@ with tempfile.TemporaryDirectory() as d:
  r["publish"](Path(d)/"status.json",s)
  assert json.loads((Path(d)/"status.json").read_text())==s
  print("HACZE_SCUTELIS_V011_SELFTEST_PASSED")
+
+# Requested addresses are kept without anything that can hold a secret.
+scrub = runpy.run_path(str(Path(__file__).with_name("incremental-collector-v011.py")))
+got = scrub["web_request"]({"hostname": "u:pw@nas.local", "http_method": "GET", "status": 200,
+    "url": "http://u:pw@nas.local/api/webhook/abc123/0123456789012345678901234567/x?passwd=hunter2%0d%0a#f"})
+assert got == ("nas.local", "GET", "/api/webhook/\u2026/\u2026/x?\u2026", 200, "newline"), got
+assert scrub["web_request"](None) is None and "pw" not in repr(got) and "hunter2" not in repr(got)
+with __import__("tempfile").TemporaryDirectory() as d:
+    source, base = Path(d) / "eve.json", str(Path(d) / "events.sqlite")
+    event = {"event_type": "alert", "timestamp": "t", "src_ip": "192.0.2.1", "dest_ip": "192.0.2.2",
+             "alert": {"severity": 1, "signature": "x", "signature_id": 7}, "http": {"hostname": "cam", "url": "/a?token=zzz"}}
+    source.write_text(__import__("json").dumps(event) + "\n")
+    scrub["collect"](source, base)
+    db = __import__("sqlite3").connect(base)
+    assert db.execute("SELECT signature_id,host,path FROM alert_context").fetchall() == [(7, "cam", "/a?\u2026")]
+    db.close()
+print("HACZE SCUTELIS REQUEST CONTEXT TEST PASSED")

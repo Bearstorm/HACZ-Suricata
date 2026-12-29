@@ -90,7 +90,29 @@ def home_devices():
         connection.close()
 
 names = device_names["Names"](home_states, inventory=network_scanner["names_by_ip"])
-scanner = network_scanner["Scanner"](home_devices)
+
+def core_post(path, payload):
+    token=os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        return
+    connection=SupervisorHTTP("supervisor",timeout=5)
+    try:
+        connection.request("POST","/core/api/"+path,body=json.dumps(payload),
+            headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+        connection.getresponse().read(65536)
+    except (OSError,ValueError,http.client.HTTPException):
+        pass
+    finally:
+        connection.close()
+
+def announce_devices(message, events):
+    """Tell Home Assistant about devices that were not in the network before."""
+    core_post("services/persistent_notification/create",{"title":"HACZE SCUTELIS","message":message,
+        "notification_id":"hacze_scutelis_new_"+str(int(time.time()))})
+    for event in events:
+        core_post("events/hacze_scutelis_new_device",event)
+
+scanner = network_scanner["Scanner"](home_devices, announce=announce_devices)
 
 def diagnostics(root,status):
     import hashlib
@@ -230,7 +252,7 @@ STYLE = (':root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--bar:#fff;--fg:#1c
     'button:active{transform:translateY(2px);border-color:var(--accent);background:var(--line)}button:disabled{opacity:.6;cursor:wait}'
     '.spinner{display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}'
     '.level.new{color:var(--accent);font-weight:600}.device .level{color:var(--good)}.device .level.new{color:var(--accent)}.device .level.off{color:var(--muted)}.detail th{width:40%}@media(min-width:701px){.alert.device{grid-template-columns:110px 130px 1fr 320px 130px}.device .who{text-align:right}}'
-    '.explain{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:12px}.explain p{margin:6px 0 0}.detail button{margin-top:8px}.rename{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.rename input[type=text]{flex:1;min-width:180px;max-width:320px}.rename button{margin:0}'
+    '.explain{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:12px}.explain p{margin:6px 0 0}.detail button{margin-top:8px}.rename{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.rename input[type=text]{flex:1;min-width:180px;max-width:320px}.rename button{margin:0}.request code{overflow-wrap:anywhere}.schedule{align-items:center}.schedule button{margin:0}'
     '@media(max-width:700px){header{padding:0 12px}nav a{padding:14px 8px 11px}.name small{display:none}.name b{font-size:15px}main{padding-left:0;padding-right:0}.alert{grid-template-columns:1fr auto;gap:4px 12px}.alert .level{grid-row:1;grid-column:1}.alert .when{grid-row:1;grid-column:2}.alert .title{grid-column:1/-1}.alert .who{grid-column:1}.alert .count{grid-column:2}nav a{padding:12px 4px 9px;font-size:13px}}')
 
 def bars(values, label):
@@ -329,7 +351,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     extras = "".join('<label><input type="checkbox" name="extra" form="settings-form" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed" form="settings-form">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" form="settings-form" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.18.4")),
+    rows = [(t("Version","Verzia"), status.get("version","0.19.0")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
@@ -746,11 +768,20 @@ class Handler(BaseHTTPRequestHandler):
             n=int(lengths[0])
             if not 0 < n <= 512:
                 return self.send(400,"Invalid request")
-            form=parse_qs(self.rfile.read(n).decode("utf-8"),max_num_fields=1,strict_parsing=True,errors="strict")
-            if set(form)!={"scan_token"} or len(form["scan_token"])!=1:
+            fields={"scan_token","every"} if self.path=="/scan-every" else {"scan_token"}
+            form=parse_qs(self.rfile.read(n).decode("utf-8"),max_num_fields=len(fields),strict_parsing=True,errors="strict")
+            if set(form)!=fields or any(len(v)!=1 for v in form.values()):
                 return self.send(400,"Invalid fields")
             if not secrets.compare_digest(form["scan_token"][0].encode(),expected_token.encode()):
                 return self.send(403,"Forbidden")
+            if self.path=="/scan-every":
+                if form["every"][0] not in ("0","1","6","24"):
+                    return self.send(400,"Invalid interval")
+                network_scanner["set_schedule"](ROOT,int(form["every"][0]))
+                self.send_response(303)
+                self.send_header("Location","./#devices")
+                self.end_headers()
+                return
             if scanner.running() or scanner.start(ROOT)=="started":
                 self.send_response(303)
                 self.send_header("Location","./?dv=all#devices")
@@ -825,7 +856,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.ips_post(preview=True)
         if self.path == "/ips/approvals":
             return self.ips_post(approvals=True)
-        if self.path == "/scan":
+        if self.path in ("/scan","/scan-every"):
             return self.scan_post()
         if self.path in ("/alerts","/names"):
             return self.alerts_post(rename=self.path=="/names")
@@ -947,6 +978,10 @@ if __name__ == "__main__":
             now=time.monotonic()
             if now>=next_storage_check:
                 next_storage_check=now+15
+                try:
+                    scanner.tick(ROOT)
+                except (OSError,ValueError):
+                    pass
                 if Handler.ips_control.status()["process"]["state"]=="running":
                     Handler.ips_control.storage_check()
             if os.environ.get("HACZE_SCUTELIS_HEARTBEAT"):

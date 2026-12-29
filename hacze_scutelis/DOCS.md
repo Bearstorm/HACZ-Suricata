@@ -1,4 +1,4 @@
-# HACZE SCUTELIS 0.18.4
+# HACZE SCUTELIS 0.19.0
 
 ## Log retention / Uchovávanie logov
 
@@ -114,3 +114,9 @@ Názvy zariadení: prednosť má názov zadaný správcom, potom sledovač zaria
 An administrator presses **Scan network**. The app sends one empty UDP datagram to every address of the home subnet of Home Assistant (at most a /22), which makes the system ask for the hardware address (ARP), and reads the answers. No ports are probed, nothing is logged in to and nothing is changed. It then asks Home Assistant, read only, for the name, maker, model, room and entity types of devices with a matching hardware address. The maker of other devices comes from the IEEE list in the image. The list is stored in the app data and is included in backups. Devices in other networks or VLANs and sleeping devices can be missing; phones may use a random hardware address.
 
 Správca stlačí **Skenovať sieť**. Aplikácia pošle na každú adresu domácej podsiete Home Assistanta (najviac /22) jeden prázdny UDP paket, čím systém zistí hardvérovú adresu (ARP), a prečíta odpovede. Neskúša porty, nikam sa neprihlasuje a nič nemení. Potom sa Home Assistanta iba na čítanie opýta na názov, výrobcu, model, miestnosť a typy entít zariadení s rovnakou hardvérovou adresou. Výrobcu ostatných zariadení berie zo zoznamu IEEE v obraze. Zoznam sa ukladá v údajoch aplikácie a je súčasťou zálohy. Zariadenia v iných sieťach či VLAN a spiace zariadenia môžu chýbať; telefóny môžu používať náhodnú hardvérovú adresu.
+
+**Automatic scan and new devices.** Off by default. When an interval is chosen on the Devices tab, the same scan runs by itself. A hardware address not seen before produces a Home Assistant notification and one event `hacze_scutelis_new_device` (data: `ip`, `mac`, `name`, `maker`, `model`, `private_address`). The very first scan never notifies. Phones with a random address can appear as new.
+
+**Automatické skenovanie a nové zariadenia.** Predvolene vypnuté. Po zvolení intervalu na záložke Zariadenia sa to isté skenovanie spúšťa samo. Hardvérová adresa, ktorá ešte nebola videná, vytvorí upozornenie v Home Assistante a udalosť `hacze_scutelis_new_device` (údaje: `ip`, `mac`, `name`, `maker`, `model`, `private_address`). Úplne prvé skenovanie neupozorňuje. Telefóny s náhodnou adresou sa môžu javiť ako nové.
+
+**Requested address in alerts / Požadovaná adresa v incidentoch.** For web alerts the app keeps the newest example per rule and device pair: host, method, path and status. The query part and token-like parts of the path are not stored. Pri webových incidentoch sa uchováva posledný príklad pre pravidlo a dvojicu zariadení: server, metóda, cesta a odpoveď. Parametre a časti cesty podobné tokenom sa neukladajú.

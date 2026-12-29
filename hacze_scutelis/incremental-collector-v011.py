@@ -1,8 +1,40 @@
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
+
+MAX_CONTEXT = 5000
+# A path segment after one of these is usually a secret.
+SECRET_AFTER = ("webhook", "token", "key", "apikey", "password", "passwd", "secret", "reset", "auth", "session", "share", "invite")
+
+
+def web_request(http):
+    """Host and path of a web request, without anything that can hold a password or token."""
+    def clean(value, limit):
+        return "".join(c for c in value if c.isprintable())[:limit] if isinstance(value, str) else ""
+
+    if not isinstance(http, dict):
+        return None
+    raw = http.get("url") if isinstance(http.get("url"), str) else ""
+    low = raw.lower()
+    marks = [name for name, found in (("newline", any(x in low for x in ("%0d", "%0a", "\r", "\n"))),
+                                      ("traversal", any(x in low for x in ("../", "..%2f", "%2e%2e")))) if found]
+    path = re.split(r"[?#]", raw, maxsplit=1)[0]
+    if "://" in path:
+        path = "/" + path.split("://", 1)[1].partition("/")[2]
+    parts, previous = [], ""
+    for part in path.split("/"):
+        secret = part and (len(part) > 24 or any(c in part for c in "=;@&") or previous.lower() in SECRET_AFTER)
+        parts.append("…" if secret else part)
+        previous = part
+    path = clean("/".join(parts), 160) + ("?…" if "?" in raw else "")
+    host = clean(http.get("hostname"), 100).rsplit("@", 1)[-1]
+    status = http.get("status")
+    if not (host or path):
+        return None
+    return (host, clean(http.get("http_method"), 10), path, status if type(status) is int else None, ",".join(marks))
 
 def prepare(db, database_limit):
     db.execute("PRAGMA journal_mode=WAL")
@@ -14,6 +46,7 @@ def prepare(db, database_limit):
     db.execute("PRAGMA wal_autocheckpoint=128")
     db.execute("CREATE TABLE IF NOT EXISTS alerts (event_id TEXT PRIMARY KEY,timestamp TEXT,severity INTEGER,signature TEXT,signature_id INTEGER,source_ip TEXT,destination_ip TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS offsets (device INTEGER,inode INTEGER,pos INTEGER,anchor TEXT,PRIMARY KEY(device,inode))")
+    db.execute("CREATE TABLE IF NOT EXISTS alert_context (signature_id INTEGER,source_ip TEXT,destination_ip TEXT,host TEXT,method TEXT,path TEXT,status INTEGER,marks TEXT,PRIMARY KEY(signature_id,source_ip,destination_ip))")
     db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY,value INTEGER NOT NULL)")
 
 def initialize(database, database_limit=2*1024**3):
@@ -74,8 +107,14 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
                                 raise ValueError("invalid field")
                             eid=hashlib.sha256(json.dumps(event,sort_keys=True).encode()).hexdigest()
                             db.execute("INSERT OR IGNORE INTO alerts VALUES (?,?,?,?,?,?,?)",(eid,*values))
+                            request=web_request(event.get("http"))
+                            if request and type(values[3]) is int:
+                                # Only the newest example per rule and device pair is kept.
+                                db.execute("INSERT OR REPLACE INTO alert_context VALUES (?,?,?,?,?,?,?,?)",
+                                           (values[3],str(values[4] or ""),str(values[5] or ""),*request))
                     except (ValueError,UnicodeError):
                         db.execute("INSERT INTO counters VALUES ('malformed',1) ON CONFLICT(name) DO UPDATE SET value=value+1")
+                db.execute("DELETE FROM alert_context WHERE rowid IN (SELECT rowid FROM alert_context ORDER BY rowid DESC LIMIT -1 OFFSET ?)",(MAX_CONTEXT,))
                 db.execute("INSERT OR REPLACE INTO offsets VALUES (?,?,?,?)",(*key,pos,anchor(pos)))
                 # One transaction per batch keeps progress if the process is stopped.
                 db.commit()
