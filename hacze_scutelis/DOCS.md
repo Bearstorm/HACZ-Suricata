@@ -1,4 +1,4 @@
-# HACZE SCUTELIS 0.19.1
+# HACZE SCUTELIS 0.20.0
 
 ## Log retention / Uchovávanie logov
 
@@ -118,5 +118,11 @@ Správca stlačí **Skenovať sieť**. Aplikácia pošle na každú adresu domá
 **Automatic scan and new devices.** Off by default. When an interval is chosen on the Devices tab, the same scan runs by itself. A hardware address not seen before produces a Home Assistant notification and one event `hacze_scutelis_new_device` (data: `ip`, `mac`, `name`, `maker`, `model`, `private_address`). The very first scan never notifies. Phones with a random address can appear as new.
 
 **Automatické skenovanie a nové zariadenia.** Predvolene vypnuté. Po zvolení intervalu na záložke Zariadenia sa to isté skenovanie spúšťa samo. Hardvérová adresa, ktorá ešte nebola videná, vytvorí upozornenie v Home Assistante a udalosť `hacze_scutelis_new_device` (údaje: `ip`, `mac`, `name`, `maker`, `model`, `private_address`). Úplne prvé skenovanie neupozorňuje. Telefóny s náhodnou adresou sa môžu javiť ako nové.
+
+**High severity alerts / Závažné incidenty.** Off by default, switched on in the Alerts tab. Hidden alerts are skipped and the same rule between the same two devices is announced at most once a day. Predvolene vypnuté, zapína sa na záložke Incidenty. Skryté incidenty sa preskakujú a to isté pravidlo medzi tými istými zariadeniami sa oznámi najviac raz za deň.
+
+**Known devices and port check.** "I know this device" is remembered by hardware address. "Check common ports" opens and at once closes a TCP connection to a fixed list of ports (22, 23, 80, 443, 445, 548, 554, 631, 1883, 3389, 5000, 5001, 6053, 7000, 8009, 8123, 9100, 32400, 62078) on that one device; nothing is sent and nothing runs without a click. Use it only in your own network.
+
+**Známe zariadenia a preverenie portov.** „Poznám toto zariadenie“ sa pamätá podľa hardvérovej adresy. „Preveriť bežné porty“ otvorí a hneď zavrie TCP spojenie na pevný zoznam portov iba toho jedného zariadenia; nič sa neposiela a nič sa nedeje bez kliknutia. Používaj to len vo vlastnej sieti.
 
 **Requested address in alerts / Požadovaná adresa v incidentoch.** For web alerts the app keeps the newest example per rule and device pair: host, method, path and status. The query part and token-like parts of the path are not stored. Pri webových incidentoch sa uchováva posledný príklad pre pravidlo a dvojicu zariadení: server, metóda, cesta a odpoveď. Parametre a časti cesty podobné tokenom sa neukladajú.

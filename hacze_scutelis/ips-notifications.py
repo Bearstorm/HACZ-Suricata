@@ -12,10 +12,10 @@ import time
 
 read_history=runpy.run_path(str(Path(__file__).with_name("ips-history-store.py")))["read"]
 MESSAGES={
-    "engine":"Zlyhanie IPS, skontrolujte obnovu. / IPS engine failure. Review recovery.",
-    "storage":"Kritický stav úložiska. / Critical storage pressure.",
-    "history":"História IPS je pozastavená alebo nedostupná. / IPS history paused or unavailable.",
-    "incident":"Kritický incident IPS. Skontrolujte históriu. / Critical IPS incident. Review local history.",
+    "engine":("IPS engine failure. Review recovery.","Zlyhanie IPS, skontrolujte obnovu."),
+    "storage":("Critical storage pressure.","Kritický stav úložiska."),
+    "history":("IPS history paused or unavailable.","História IPS je pozastavená alebo nedostupná."),
+    "incident":("Critical IPS incident. Review local history.","Kritický incident IPS. Skontrolujte históriu."),
 }
 
 def limits(opts):
@@ -27,12 +27,12 @@ def limits(opts):
         return None
     return minutes*60,count
 
-def post(factory,token,kind):
+def post(factory,token,kind,language="en"):
     if not token or kind not in MESSAGES:
         return False
     connection=factory("supervisor",timeout=4)
     try:
-        body=json.dumps({"title":"HACZE SCUTELIS","message":MESSAGES[kind],
+        body=json.dumps({"title":"HACZE SCUTELIS","message":MESSAGES[kind][1 if language=="sk" else 0],
                          "notification_id":"hacze_scutelis_ips_"+kind})
         connection.request("POST","/core/api/services/persistent_notification/create",body,
                            {"Authorization":"Bearer "+token,"Content-Type":"application/json"})
@@ -129,7 +129,7 @@ def start(root,control,options,factory,token,storage):
             try:
                 now=time.time()
                 current=conditions(root,control.status(),now,storage(root)["storage_ok"])
-                queue.poll(current,now,lambda kind:post(factory,token,kind))
+                queue.poll(current,now,lambda kind:post(factory,token,kind,options.get("language")))
             except (OSError,http.client.HTTPException,ValueError,KeyError,TypeError,RuntimeError):
                 print("IPS notification worker: delivery or status unavailable",flush=True)
             time.sleep(30)

@@ -205,8 +205,34 @@ with __import__("tempfile").TemporaryDirectory() as d:
     s["store"](d, {"scanned": clock, "devices": {}})
     s["set_schedule"](d, 1)
     page = s["render"](lambda en, sk: sk, str, d, token="t")
-    assert "Ďalšie bude okolo " + when.fromtimestamp(clock + 3600).strftime("%H:%M") in page
+    assert "Ďalšie bude o " + when.fromtimestamp(clock + 3600).strftime("%H:%M") in page
     s["set_schedule"](d, 0)
     assert "Ďalšie bude" not in s["render"](lambda en, sk: sk, str, d, token="t")
+
+# confirmed devices and the port check
+with __import__("tempfile").TemporaryDirectory() as d:
+    mac = "00:00:5e:00:53:40"
+    s["store"](d, {"scanned": 1, "devices": {mac: {"ip": "192.168.50.40", "online": True, "maker": "", "kind": "", "name": ""}}})
+    render = lambda *a: s["render"](lambda en, sk: sk, str, d, *a, token="t")
+    assert "Neznáme (1)" in render() and "Poznám toto zariadenie" in render()
+    s["set_trusted"](d, mac, True)
+    assert "Neznáme (0)" in render() and "Predsa ho nepoznám" in render()
+    s["set_trusted"](d, mac, False)
+    assert "Neznáme (1)" in render()
+    asked = []
+    assert s["probe"](d, mac, check=lambda ip, port: asked.append(ip) or port in (23, 9100)) == [23, 9100]
+    assert set(asked) == {"192.168.50.40"}
+    page = render(("all", "", "", mac))
+    assert "Pravdepodobne tlačiareň" in page and "podľa portov" in page and "Telnet posiela" in page
+    assert s["parse_params"]({"dp": [mac]}) == ("all", "", "", mac)
+    for bad in ("00:00:5e:00:53:99", "192.168.50.1"):
+        for call in (lambda: s["probe"](d, bad, check=lambda *a: True), lambda: s["set_trusted"](d, bad, True)):
+            try:
+                call()
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("accepted a device that is not in the list")
+    assert s["port_hint"]([5000, 5001])[2] == "nas" and s["port_hint"]([80]) is None
 
 print("HACZE SCUTELIS SCANNER TESTS PASSED")

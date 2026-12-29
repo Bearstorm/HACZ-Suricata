@@ -1,0 +1,125 @@
+"""Tells Home Assistant about new high severity alerts. Reads alerts read-only."""
+import json
+import os
+import re
+import runpy
+import sqlite3
+import time
+from pathlib import Path
+
+HERE = Path(__file__)
+view = runpy.run_path(str(HERE.with_name("alert-view-v017.py")))
+dates = runpy.run_path(str(HERE.with_name("dates-v020.py")))
+REPEAT_AFTER = 24 * 3600
+MAX_LISTED = 10
+MAX_REMEMBERED = 1000
+WINDOW = 200000
+
+
+def path_of(root):
+    return Path(root) / "status/alert-notify.json"
+
+
+def read(root):
+    try:
+        value = json.loads(path_of(root).read_text())
+        if isinstance(value, dict) and isinstance(value.get("sent", {}), dict):
+            return value
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _store(root, value):
+    path = path_of(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value))
+    os.replace(temporary, path)
+
+
+def _database(root):
+    path = Path(root) / "events/events.sqlite"
+    if not path.is_file():
+        return None
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    db.execute("PRAGMA query_only=ON")
+    return db
+
+
+def _newest(root):
+    try:
+        db = _database(root)
+        if db is None:
+            return 0
+        try:
+            return db.execute("SELECT max(rowid) FROM alerts").fetchone()[0] or 0
+        finally:
+            db.close()
+    except (sqlite3.Error, OSError):
+        return None
+
+
+def enable(root, on, language):
+    """Switching on starts from now; older alerts are never announced."""
+    _store(root, {"on": bool(on), "language": "sk" if language == "sk" else "en",
+                  "last": _newest(root) if on else None, "sent": {}})
+
+
+def check(root, announce, names=None, now=None):
+    """Announce what arrived since the last call. Returns the number of announced groups."""
+    state = read(root)
+    if not state.get("on"):
+        return 0
+    now = int(now or time.time())
+    try:
+        db = _database(root)
+        if db is None:
+            return 0
+        try:
+            top = db.execute("SELECT max(rowid) FROM alerts").fetchone()[0] or 0
+            last = state.get("last")
+            if type(last) is not int or last > top:  # unknown start or a new database
+                last = top
+            rows = db.execute(
+                "SELECT rowid,substr(signature,1,300),signature_id,substr(source_ip,1,64),substr(destination_ip,1,64),timestamp "
+                "FROM alerts WHERE rowid>? AND severity=1 ORDER BY rowid LIMIT 1000", (max(last, top - WINDOW),)).fetchall()
+        finally:
+            db.close()
+    except (sqlite3.Error, OSError):
+        return 0
+    state["last"] = rows[-1][0] if len(rows) == 1000 else top
+    sent = {k: v for k, v in state.get("sent", {}).items() if type(v) is int and now - v < REPEAT_AFTER}
+    hidden = {(r["sid"], r.get("source")) for r in view["read_hidden"](root)}
+    fresh = {}
+    for _, signature, sid, source, destination, stamp in rows:
+        key = "%s|%s|%s" % (sid, source, destination)
+        if key in sent or (sid, None) in hidden or (sid, source) in hidden:
+            continue
+        fresh[key] = (signature, sid, source, destination, stamp)
+    for key in fresh:
+        sent[key] = now
+    state["sent"] = dict(sorted(sent.items(), key=lambda item: item[1])[-MAX_REMEMBERED:])
+    _store(root, state)
+    if not fresh:
+        return 0
+    slovak = state.get("language") == "sk"
+
+    def plain(value):  # the message is rendered as Markdown
+        return re.sub(r"[\[\]()<>`*_#|!\\]", " ", str(value or "")).strip()
+
+    known = names([ip for item in fresh.values() for ip in item[2:4]]) if names else {}
+    device = lambda ip: plain(known[ip]) + " " + ip if ip in known else str(ip or "—")
+    lines, events = [], []
+    for signature, sid, source, destination, stamp in fresh.values():
+        explained = view["explain"](signature)
+        title = (explained[0][1 if slovak else 0] if explained else None) or plain(signature)
+        lines.append("- " + dates["day_time"](stamp, slovak, True) + " · **" + title + "** · "
+                     + device(source) + " → " + device(destination))
+        events.append({"signature": plain(signature), "signature_id": sid, "source": source, "destination": destination})
+    if len(lines) > MAX_LISTED:
+        lines = lines[:MAX_LISTED] + ["- … +" + str(len(fresh) - MAX_LISTED)]
+    message = (("Závažný incident v tvojej sieti:" if slovak else "High severity alert in your network:")
+               + "\n\n" + "\n".join(lines) + "\n\nHACZE SCUTELIS → " + ("Incidenty" if slovak else "Alerts"))
+    announce(message, events[:MAX_LISTED])
+    return len(fresh)

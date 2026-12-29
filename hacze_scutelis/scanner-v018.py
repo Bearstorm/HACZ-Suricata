@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import re
+import runpy
 import socket
 import struct
 import tempfile
@@ -18,6 +19,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 
 PRIVATE = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -28,6 +30,7 @@ SCHEDULES = (0, 1, 6, 24)
 VIEWS = ("all", "unknown", "new", "offline")
 VENDOR_FILES = ("/usr/share/ieee-data/oui.csv", "/usr/share/ieee-data/mam.csv", "/usr/share/ieee-data/oui36.csv")
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\Z")
+dates = runpy.run_path(str(Path(__file__).with_name("dates-v020.py")))
 
 # Read only: name, maker, model, room, hardware addresses and entity types of devices known to HA.
 TEMPLATE = (
@@ -84,7 +87,21 @@ GUESSED_KINDS = (("printer", "Printer", "Tlačiareň"), ("printer3d", "3D printe
                  ("alarm", "Alarm system", "Alarm"), ("nas", "Network storage (NAS)", "Dátové úložisko (NAS)"),
                  ("network", "Network equipment", "Sieťový prvok"), ("console", "Game console", "Herná konzola"),
                  ("solar", "Solar inverter", "Solárny menič"), ("computer", "Computer", "Počítač"),
-                 ("smart", "Other smart home device", "Iný prvok inteligentnej domácnosti"))
+                 ("smart", "Other smart home device", "Iný prvok inteligentnej domácnosti"),
+                 ("phone", "Phone or tablet", "Telefón alebo tablet"))
+# Common services only. Asked for one device at a time, after a click.
+PORTS = {22: "SSH", 23: "Telnet", 80: "Web", 443: "Web (HTTPS)", 445: "SMB", 548: "AFP", 554: "RTSP", 631: "IPP",
+         1883: "MQTT", 3389: "RDP", 5000: "5000", 5001: "5001", 6053: "ESPHome", 7000: "AirPlay", 8009: "Cast",
+         8123: "Home Assistant", 9100: "Print", 32400: "Plex", 62078: "Apple sync"}
+# (any of these ports is open, type, English, Slovak); the first match wins.
+PORT_HINTS = (((9100, 631), "printer", "Probably a printer", "Pravdepodobne tlačiareň"),
+              ((554,), "camera", "Probably a camera", "Pravdepodobne kamera"),
+              ((62078,), "phone", "Probably an iPhone or iPad", "Pravdepodobne iPhone alebo iPad"),
+              ((8009, 7000), "media_player", "Probably a TV or speaker", "Pravdepodobne TV alebo reproduktor"),
+              ((6053,), "smart", "Probably an ESPHome device", "Pravdepodobne zariadenie ESPHome"),
+              ((3389,), "computer", "Probably a Windows computer", "Pravdepodobne počítač s Windows"),
+              ((445, 548), "computer", "Probably a computer or network storage", "Pravdepodobne počítač alebo dátové úložisko"),
+              ((22, 8123, 32400), "computer", "Probably a computer or server", "Pravdepodobne počítač alebo server"))
 TYPES = tuple(k for k, _, _ in KINDS + GUESSED_KINDS) + ("router", "self", "none")
 FIXED_KINDS = {"self": ("Home Assistant", "Home Assistant"), "router": ("Router", "Router")}
 
@@ -374,7 +391,7 @@ class Scanner:
             store(root, result)
             if result["fresh"] and self.announce and schedule(root):
                 try:
-                    self.announce(*notice(result))
+                    self.announce(*notice(result, language(root)))
                 except Exception:  # the list matters more than the message
                     pass
             return "ok"
@@ -391,17 +408,24 @@ def schedule(root):
         return 0
 
 
-def set_schedule(root, every):
+def language(root):
+    try:
+        return json.loads((Path(root) / "status/scan-settings.json").read_text()).get("language", "en")
+    except (OSError, ValueError, AttributeError):
+        return "en"
+
+
+def set_schedule(root, every, lang="en"):
     if every not in SCHEDULES:
         raise ValueError("invalid interval")
     path = Path(root) / "status/scan-settings.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"every": every}))
+    temporary.write_text(json.dumps({"every": every, "language": "sk" if lang == "sk" else "en"}))
     os.replace(temporary, path)
 
 
-def notice(data):
+def notice(data, lang="en"):
     """Text for Home Assistant about newcomers, and one event per device."""
     def plain(value):  # names come from the network and the message is rendered as Markdown
         return re.sub(r"[\[\]()<>`*_#|!\\]", " ", _text(value)).strip()
@@ -412,14 +436,79 @@ def notice(data):
         event = {"ip": d["ip"], "mac": mac, "name": plain(d.get("name")), "maker": plain(d.get("maker")),
                  "model": plain(d.get("model")), "private_address": random_mac(mac)}
         events.append(event)
-        about = event["name"] or event["maker"] or ("private address / súkromná adresa" if event["private_address"] else "unknown / neznáme")
+        slovak = lang == "sk"
+        about = event["name"] or event["maker"] or (("súkromná adresa" if slovak else "private address")
+                                                    if event["private_address"] else ("neznáme" if slovak else "unknown"))
         lines.append("- " + d["ip"] + " · " + about + " · " + mac)
     total = len(data.get("fresh", []))
     if total > 10:
         lines = lines[:10] + ["- … +" + str(total - 10)]
-    message = ("New in your network / Nové v tvojej sieti:\n\n" + "\n".join(lines)
-               + "\n\nHACZE SCUTELIS → Devices / Zariadenia")
+    message = (("Nové v tvojej sieti:" if lang == "sk" else "New in your network:") + "\n\n" + "\n".join(lines)
+               + "\n\nHACZE SCUTELIS → " + ("Zariadenia" if lang == "sk" else "Devices"))
     return message, events
+
+
+def _read_map(root, name):
+    try:
+        value = json.loads((Path(root) / "status" / name).read_text())
+        return {k: v for k, v in value.items() if MAC.match(k)} if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_map(root, name, value):
+    path = Path(root) / "status" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(dict(list(value.items())[-MAX_DEVICES:])))
+    os.replace(temporary, path)
+
+
+def trusted(root):
+    """Devices the administrator says they know."""
+    return set(_read_map(root, "known-devices.json"))
+
+
+def set_trusted(root, mac, yes):
+    if mac not in load(root)["devices"]:
+        raise ValueError("unknown device")
+    value = _read_map(root, "known-devices.json")
+    if yes:
+        value[mac] = True
+    else:
+        value.pop(mac, None)
+    _write_map(root, "known-devices.json", value)
+
+
+def port_open(ip, port):
+    try:
+        with socket.create_connection((ip, port), timeout=0.8):
+            return True
+    except OSError:
+        return False
+
+
+def probe(root, mac, check=port_open, clock=time.time):
+    """Try the common ports of one device from the list; nothing is sent over the connection."""
+    device = load(root)["devices"].get(mac)
+    if not device:  # never an address chosen by the request
+        raise ValueError("unknown device")
+    with ThreadPoolExecutor(max_workers=len(PORTS)) as pool:
+        found = [port for port, ok in zip(PORTS, pool.map(lambda port: check(device["ip"], port), PORTS)) if ok]
+    value = _read_map(root, "device-probes.json")
+    value.pop(mac, None)
+    value[mac] = {"ports": found, "at": int(clock()), "ip": device["ip"]}
+    _write_map(root, "device-probes.json", value)
+    return found
+
+
+def port_hint(ports):
+    if 5000 in ports and 5001 in ports:
+        return "Probably network storage (NAS)", "Pravdepodobne dátové úložisko (NAS)", "nas"
+    for wanted, kind, en, sk in PORT_HINTS:
+        if set(wanted) & set(ports):
+            return en, sk, kind
+    return None
 
 
 def names_by_ip(root):
@@ -433,14 +522,17 @@ def names_by_ip(root):
 
 
 def parse_params(fields):
-    if set(fields) - {"dv", "dq", "dr", "dt"} or any(len(v) != 1 for v in fields.values()):
+    if set(fields) - {"dv", "dq", "dr", "dt", "dp"} or any(len(v) != 1 for v in fields.values()):
         raise ValueError("invalid filters")
     view = fields.get("dv", ["all"])[0]
     search = fields.get("dq", [""])[0]
     kind = fields.get("dt", [""])[0]
     if view not in VIEWS or len(search) > 100 or (kind and kind not in TYPES):
         raise ValueError("invalid filters")
-    return view, search, kind
+    checked = fields.get("dp", [""])[0]
+    if checked and not MAC.match(checked):
+        raise ValueError("invalid filters")
+    return (view, search, kind) + ((checked,) if checked else ())
 
 
 def render(t, e, root, params=("all", ""), token="", typed=None, message="", name_token="", running=False):
@@ -456,11 +548,11 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
         values.update(changes)
         return "./?" + urlencode({k: v for k, v in values.items() if v}) + "#devices"
 
+    slovak = t("en", "sk") == "sk"
+    mine_known, probes = trusted(root), _read_map(root, "device-probes.json")
+
     def when(value):
-        try:
-            return datetime.fromtimestamp(value).strftime("%d.%m. %H:%M")
-        except (TypeError, ValueError, OverflowError, OSError):
-            return "—"
+        return dates["day_time"](value, slovak, True) if type(value) is int else "—"
 
     out = ""
     if message == "failed":
@@ -488,13 +580,9 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
                     for k, v in labels_every.items())
                 + '</select></label><button type="submit">' + t("Save", "Uložiť") + "</button></form>")
         if every:
-            upcoming = max(data.get("scanned", 0) + every * 3600, int(time.time()))
-            try:
-                upcoming = datetime.fromtimestamp(upcoming).strftime("%H:%M")
-            except (ValueError, OverflowError, OSError):
-                upcoming = "—"
-            out += '<p role="status">' + t("Automatic scan is on. The next one is due around ",
-                                           "Automatické skenovanie je zapnuté. Ďalšie bude okolo ") + upcoming + ".</p>"
+            upcoming = dates["clock"](max(data.get("scanned", 0) + every * 3600, int(time.time())), slovak)
+            out += '<p role="status">' + t("Automatic scan is on. The next one is at ",
+                                           "Automatické skenovanie je zapnuté. Ďalšie bude o ") + upcoming + ".</p>"
             out += '<p class="muted">' + t(
                 "A new device shows up as a notification in Home Assistant and as the event hacze_scutelis_new_device for your automations.",
                 "Nové zariadenie sa ukáže ako upozornenie v Home Assistante a ako udalosť hacze_scutelis_new_device pre tvoje automatizácie.") + "</p>"
@@ -511,13 +599,19 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
         if not maker and random_mac(mac):
             maker = t("Private (random) address", "Súkromná (náhodná) adresa")
         name = mine or ("Home Assistant" if device.get("kind") == "self" else _text(device.get("name")))
-        unknown = not (name or device.get("kind") == "router")
+        unknown = not (name or device.get("kind") == "router" or mac in mine_known)
         found = None if kind or device.get("kind") == "router" else guess(maker)
+        probed = probes.get(mac) if isinstance(probes.get(mac), dict) and probes[mac].get("ip") == ip else None
+        by_port = None
+        if probed and not kind and device.get("kind") != "router" and (not found or found[2] == "smart"):
+            by_port = port_hint(probed.get("ports", []))
+            found = by_port or found
         hint = t(*found[:2]) if found else ""
         category = found[2] if found else device.get("kind") or "none"
         if hint:
-            kind = hint + t(" (guessed from the maker)", " (odhad podľa výrobcu)")
-        rows.append({"hint": hint, "category": category, "mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
+            kind = hint + (t(" (guessed from open ports)", " (odhad podľa portov)") if by_port
+                           else t(" (guessed from the maker)", " (odhad podľa výrobcu)"))
+        rows.append({"probed": probed, "trusted": mac in mine_known, "hint": hint, "category": category, "mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
     test = {"all": lambda r: r["device"].get("online"), "unknown": lambda r: r["device"].get("online") and r["unknown"],
             "new": lambda r: r["device"].get("new"), "offline": lambda r: not r["device"].get("online")}
     labels = {"all": t("Online", "Pripojené"), "unknown": t("Unknown", "Neznáme"), "new": t("New", "Nové"),
@@ -526,6 +620,16 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
     if not data.get("home", True):
         out += '<p role="status">' + t("Home Assistant did not answer, so names from it are missing.",
                                         "Home Assistant neodpovedal, preto chýbajú názvy z neho.") + "</p>"
+    checked = params[3] if len(params) > 3 else ""
+    for row in rows:
+        if row["mac"] == checked and row["probed"]:
+            listed = ", ".join(str(p) + " " + PORTS[p] for p in row["probed"].get("ports", []) if p in PORTS)
+            verdict = port_hint(row["probed"].get("ports", []))
+            out += ('<p role="status"><b>' + e(row["name"] or row["ip"]) + "</b> · " + t("open ports", "otvorené porty") + ": "
+                    + e(listed or t("none of the common ones", "žiadny z bežných"))
+                    + ((" · " + e(t(*verdict[:2]))) if verdict else "")
+                    + ((" · " + t("Telnet sends passwords unencrypted.", "Telnet posiela heslá nešifrovane.")) if 23 in row["probed"].get("ports", []) else "")
+                    + "</p>")
     needle = search.strip().lower()
     if needle:  # before counting, so that every number matches what the list shows
         rows = [r for r in rows if needle in " ".join(
@@ -574,9 +678,27 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
                  (t("Type", "Typ"), row["kind"]), (t("Maker", "Výrobca"), row["maker"]), (t("Model", "Model"), device.get("model")),
                  (t("Room", "Miestnosť"), device.get("area")), (t("Source of the name", "Odkiaľ to viem"), source),
                  (t("First seen", "Prvýkrát videné"), when(device.get("first"))), (t("Last seen", "Naposledy videné"), when(device.get("last")))]
+        if row["trusted"]:
+            facts.append((t("Confirmed", "Potvrdené"), t("You know this device", "Toto zariadenie poznáš")))
+        if row["probed"]:
+            listed = ", ".join(str(p) + " " + PORTS[p] for p in row["probed"].get("ports", []) if p in PORTS)
+            facts.append((t("Open ports", "Otvorené porty"),
+                          (listed or t("none of the common ones", "žiadny z bežných")) + " (" + when(row["probed"].get("at")) + ")"))
         body = "<table>" + "".join("<tr><th>" + e(k) + "</th><td>" + e(v or "—") + "</td></tr>" for k, v in facts) + "</table>"
         body += ('<p><a href="' + e("./?" + urlencode({"av": "all", "ap": "all", "aq": row["ip"]}) + "#history") + '">'
                  + t("Show its alerts", "Zobraziť jeho incidenty") + "</a></p>")
+        if token and device.get("online"):
+            def action(value, label):
+                return ('<form method="post" action="./device"><input type="hidden" name="scan_token" value="' + e(token)
+                        + '"><input type="hidden" name="mac" value="' + e(row["mac"]) + '"><input type="hidden" name="action" value="'
+                        + value + '"><button type="submit">' + label + "</button></form>")
+
+            body += '<div class="actions">'
+            if row["trusted"]:
+                body += action("forget", t("I do not know it after all", "Predsa ho nepoznám"))
+            elif row["unknown"] or row["device"].get("new"):
+                body += action("know", t("I know this device", "Poznám toto zariadenie"))
+            body += action("probe", t("Check common ports", "Preveriť bežné porty")) + "</div>"
         if name_token and device.get("online"):
             body += ('<form class="rename" method="post" action="./names"><input type="hidden" name="alert_token" value="'
                      + e(name_token) + '"><input type="hidden" name="back" value="devices"><input type="hidden" name="ip" value="' + e(row["ip"]) + '">'

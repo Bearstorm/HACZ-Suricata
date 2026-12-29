@@ -66,6 +66,10 @@ jobs:
         run: python3 alert-view-v017-test.py
       - name: Network scanner tests
         run: python3 scanner-v018-test.py
+      - name: Alert notification and date tests
+        run: python3 notify-v020-test.py
+      - name: IPS page language tests
+        run: python3 localize-v020-test.py
       - name: Capture metrics tests
         run: python3 capture-metrics-v014-test.py
       - name: Capture status freshness tests

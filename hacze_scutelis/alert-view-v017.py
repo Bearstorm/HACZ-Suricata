@@ -2,11 +2,14 @@
 import ipaddress
 import json
 import os
+import runpy
 import sqlite3
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
+
+dates = runpy.run_path(str(Path(__file__).with_name("dates-v020.py")))
 
 WINDOW = 200000
 SHOWN = 100
@@ -269,7 +272,7 @@ def parse_params(fields):
     return view, search, period
 
 
-def render(t, e, number, root, params=("important", "", "24h"), token="", resolve=None, nameable=None):
+def render(t, e, number, root, params=("important", "", "24h"), token="", resolve=None, nameable=None, notify=None):
     view, search, period = params
     data = query(root, view, search, period, resolve=resolve)
 
@@ -287,7 +290,15 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
         return "".join('<option value="' + k + '"' + (" selected" if k == selected else "") + ">" + e(v) + "</option>"
                        for k, v in values.items())
 
-    out = ('<form class="filters" method="get" action="./#history">'
+    out = ""
+    if token and notify is not None:
+        out += ('<form class="filters schedule" method="post" action="./alert-notify"><input type="hidden" name="alert_token" value="'
+                + e(token) + '"><label>' + t("Tell me about a high severity alert", "Upozorniť ma na závažný incident")
+                + ' <select name="on">' + "".join(
+                    '<option value="' + v + '"' + (" selected" if (v == "1") == notify else "") + ">" + label + "</option>"
+                    for v, label in (("0", t("Off", "Vypnuté")), ("1", t("On", "Zapnuté"))))
+                + '</select></label><button type="submit">' + t("Save", "Uložiť") + "</button></form>")
+    out += ('<form class="filters" method="get" action="./#history">'
            '<input type="search" name="aq" maxlength="100" value="' + e(search) + '" aria-label="' + t("Search", "Hľadať")
            + '" placeholder="' + t("Search device, IP or alert…", "Hľadať zariadenie, IP alebo upozornenie…") + '">'
            '<select name="av" aria-label="' + t("View", "Zobrazenie") + '">' + options(views, view) + "</select>"
@@ -313,7 +324,7 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
         known = explain(group["signature"])
         title = (known[0][pick] if known else None) or group["signature"] or "—"
         stamp = _stamp(group["timestamp"])
-        when = stamp.strftime("%d.%m. %H:%M") if stamp else str(group["timestamp"] or "—")
+        when = dates["day_time"](group["timestamp"], bool(pick), True)
         source, destination = group["source"], group["destination"]
 
         names_by_ip = data["names"]

@@ -1,5 +1,23 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.20.0 · Unreleased / Nevydané
+
+- Optional Home Assistant notification and event `hacze_scutelis_high_alert` for new high severity alerts (off by default).
+- "I know this device" removes it from Unknown. A port check of one device, on request, helps to tell what it is.
+- The IPS tab, its previews and its notifications use one language instead of both.
+- Dates and times follow the page language; notifications use the language of the administrator who switched them on.
+
+- Voliteľné upozornenie v Home Assistante a udalosť `hacze_scutelis_high_alert` pre nové závažné incidenty (predvolene vypnuté).
+- „Poznám toto zariadenie“ ho vyradí z neznámych. Preverenie portov jedného zariadenia na vyžiadanie pomôže zistiť, čo to je.
+- Záložka IPS, jej náhľady a upozornenia používajú jeden jazyk namiesto oboch.
+- Dátumy a časy sa riadia jazykom stránky; upozornenia používajú jazyk správcu, ktorý ich zapol.
+
+## 0.19.2 · Unreleased / Nevydané
+
+- The Devices tab states the time of the next automatic scan without "around".
+
+- Záložka Zariadenia uvádza čas ďalšieho automatického skenovania bez slova „okolo“.
+
 ## 0.19.1 · Unreleased / Nevydané
 
 - The overview shows device names in the top sources, with a link to their alerts. The Devices tab says when the next automatic scan is due.
