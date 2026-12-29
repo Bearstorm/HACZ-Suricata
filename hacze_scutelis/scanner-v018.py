@@ -488,6 +488,13 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
                     for k, v in labels_every.items())
                 + '</select></label><button type="submit">' + t("Save", "Uložiť") + "</button></form>")
         if every:
+            upcoming = max(data.get("scanned", 0) + every * 3600, int(time.time()))
+            try:
+                upcoming = datetime.fromtimestamp(upcoming).strftime("%H:%M")
+            except (ValueError, OverflowError, OSError):
+                upcoming = "—"
+            out += '<p role="status">' + t("Automatic scan is on. The next one is due around ",
+                                           "Automatické skenovanie je zapnuté. Ďalšie bude okolo ") + upcoming + ".</p>"
             out += '<p class="muted">' + t(
                 "A new device shows up as a notification in Home Assistant and as the event hacze_scutelis_new_device for your automations.",
                 "Nové zariadenie sa ukáže ako upozornenie v Home Assistante a ako udalosť hacze_scutelis_new_device pre tvoje automatizácie.") + "</p>"

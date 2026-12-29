@@ -351,7 +351,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     extras = "".join('<label><input type="checkbox" name="extra" form="settings-form" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed" form="settings-form">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" form="settings-form" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.19.0")),
+    rows = [(t("Version","Verzia"), status.get("version","0.19.1")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
@@ -425,8 +425,14 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     elif not day["sources"]:
         sources_html = '<p>'+t("No alerts in the last 24 hours","Za 24 hodín žiadne incidenty")+'</p>'
     else:
-        sources_html = '<table><tr><th>'+t("Source IP","Zdrojová IP")+'</th><th>'+t("Alerts","Incidenty")+'</th></tr>'+"".join(
-            '<tr><td>'+e(ip)+'</td><td>'+number(count)+'</td></tr>' for ip,count in day["sources"])+'</table>'
+        known = names.lookup(ROOT,[ip for ip,_ in day["sources"]])
+        def source(ip):
+            if not ip:
+                return "—"
+            text = known[ip]+" ("+ip+")" if ip in known else ip
+            return '<a href="'+e("./?"+urlencode({"av":"all","ap":"24h","aq":ip})+"#history")+'">'+e(text)+'</a>'
+        sources_html = '<table><tr><th>'+t("Source device","Zdrojové zariadenie")+'</th><th>'+t("Alerts","Incidenty")+'</th></tr>'+"".join(
+            '<tr><td>'+source(ip)+'</td><td>'+number(count)+'</td></tr>' for ip,count in day["sources"])+'</table>'
         if day["truncated"]:
             sources_html += '<p class="muted">'+t("Counted from the newest 50,000 alerts.","Počítané z najnovších 50 000 incidentov.")+'</p>'
     state = t("Capture running","Zber beží")+" · "+str(capture.get("active_interface") or "—") if capture["live_capture"] else t("Capture off or unavailable","Zber vypnutý alebo nedostupný")

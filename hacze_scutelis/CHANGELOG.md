@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.19.1 · Unreleased / Nevydané
+
+- The overview shows device names in the top sources, with a link to their alerts. The Devices tab says when the next automatic scan is due.
+
+- Prehľad ukazuje pri najčastejších zdrojoch názvy zariadení s odkazom na ich incidenty. Záložka Zariadenia ukazuje, kedy bude ďalšie automatické skenovanie.
+
 ## 0.19.0 · Unreleased / Nevydané
 
 - Optional automatic scan (every 1, 6 or 24 hours, off by default) with a Home Assistant notification and the event `hacze_scutelis_new_device` for devices not seen before. "New" now lasts 24 hours.

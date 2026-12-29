@@ -198,4 +198,15 @@ with __import__("tempfile").TemporaryDirectory() as d:
     hostile = {"fresh": ["00:00:5e:00:53:30"], "devices": {"00:00:5e:00:53:30": {"ip": "192.168.50.30", "name": "[click](http://x)"}}}
     assert "](" not in s["notice"](hostile)[0]
 
+# the page says when the next automatic scan comes
+with __import__("tempfile").TemporaryDirectory() as d:
+    from datetime import datetime as when
+    clock = int(__import__("time").time())
+    s["store"](d, {"scanned": clock, "devices": {}})
+    s["set_schedule"](d, 1)
+    page = s["render"](lambda en, sk: sk, str, d, token="t")
+    assert "Ďalšie bude okolo " + when.fromtimestamp(clock + 3600).strftime("%H:%M") in page
+    s["set_schedule"](d, 0)
+    assert "Ďalšie bude" not in s["render"](lambda en, sk: sk, str, d, token="t")
+
 print("HACZE SCUTELIS SCANNER TESTS PASSED")

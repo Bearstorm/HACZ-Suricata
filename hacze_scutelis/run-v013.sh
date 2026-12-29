@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-echo "HACZE SCUTELIS 0.19.0"
+echo "HACZE SCUTELIS 0.19.1"
 suricata -V
 
 mkdir -p /data/rules /data/logs /data/update /data/status
