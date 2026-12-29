@@ -1,14 +1,20 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.18.2 · Unreleased / Nevydané
+
+- Many more common makers for the probable type: cameras, printers, 3D printers, alarms, NAS, network equipment, speakers, game consoles, robot vacuums, solar inverters, smart home modules. Home appliances are recognised for all common brands, not one. Tests use made-up data only.
+
+- Oveľa viac bežných výrobcov pre pravdepodobný typ: kamery, tlačiarne, 3D tlačiarne, alarmy, NAS, sieťové prvky, reproduktory, herné konzoly, robotické vysávače, solárne meniče, prvky inteligentnej domácnosti. Domáce spotrebiče sa rozpoznajú pri všetkých bežných značkách, nie iba pri jednej. Testy používajú iba vymyslené údaje.
+
 ## 0.18.1 · Unreleased / Nevydané
 
-- The alerts of one device no longer include addresses that only start the same way (.7 and .71).
+- The alerts of one device no longer include addresses that only start the same way (.5 and .50).
 
 - Unnamed devices from camera, printer and alarm makers are marked as probable. Washers and fridges are home appliances, a robot vacuum with a camera is a vacuum, placeholder maker texts are ignored.
 
 - Scan network shows that it is working and the list refreshes when the scan ends. Buttons look pressed.
 
-- Incidenty jedného zariadenia už neobsahujú adresy, ktoré sa iba rovnako začínajú (.7 a .71).
+- Incidenty jedného zariadenia už neobsahujú adresy, ktoré sa iba rovnako začínajú (.5 a .50).
 
 - Nepomenované zariadenia výrobcov kamier, tlačiarní a alarmov sa označia ako pravdepodobné. Práčka a chladnička sú domáce spotrebiče, vysávač s kamerou je vysávač, zástupné texty namiesto výrobcu sa ignorujú.
 

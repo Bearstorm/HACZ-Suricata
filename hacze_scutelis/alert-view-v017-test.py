@@ -119,12 +119,12 @@ with tempfile.TemporaryDirectory() as d:
         # Naming: administrator only, home addresses only, searchable by name.
         naming = dict(base, ip="192.0.2.4", label="x")
         assert request("/names", naming)[0] == 400
-        home = dict(base, ip="192.168.1.20", label="  Kamera\n<dvor> ")
+        home = dict(base, ip="192.168.50.20", label="  Kamera\n<dvor> ")
         assert request("/names", home, identity={})[0] == 403
         assert request("/names", dict(home, hide="2|"))[0] == 400
         assert request("/names", home)[0] == 303
-        assert named["read"](root) == {"192.168.1.20": "Kamera<dvor>"}
-        fill(root, [(stamp(1), 1, "ET INFO named device", 7, "192.168.1.20", "192.168.1.8")])
+        assert named["read"](root) == {"192.168.50.20": "Kamera<dvor>"}
+        fill(root, [(stamp(1), 1, "ET INFO named device", 7, "192.168.50.20", "192.168.50.8")])
         page = request("/?av=all&aq=kamera")[1]
         assert "Kamera&lt;dvor&gt;" in page and "<dvor>" not in page and "ET INFO named device" in page
         assert 'action="./names"' in page
@@ -140,21 +140,21 @@ with tempfile.TemporaryDirectory() as d:
         server.server_close()
         thread.join(timeout=5)
 
-assert named["local_ip"]("192.168.1.5") and not named["local_ip"]("8.8.8.8") and not named["local_ip"]("x")
-assert named["from_states"]([{"entity_id": "device_tracker.a", "attributes": {"ip": "192.168.1.5", "friendly_name": "Phone"}},
-                             {"entity_id": "sensor.b", "attributes": {"ip": "192.168.1.6", "friendly_name": "Nope"}}]) == {"192.168.1.5": "Phone"}
+assert named["local_ip"]("192.168.50.5") and not named["local_ip"]("8.8.8.8") and not named["local_ip"]("x")
+assert named["from_states"]([{"entity_id": "device_tracker.a", "attributes": {"ip": "192.168.50.5", "friendly_name": "Phone"}},
+                             {"entity_id": "sensor.b", "attributes": {"ip": "192.168.50.6", "friendly_name": "Nope"}}]) == {"192.168.50.5": "Phone"}
 with tempfile.TemporaryDirectory() as d:
     def slow(ip):
         time.sleep(0.6)
         return "printer"
     resolver = named["Names"](lambda: 1 / 0, slow, budget=0.05)
     started = time.monotonic()
-    assert resolver.lookup(Path(d), ["192.168.1.7", "8.8.8.8", None]) == {}
+    assert resolver.lookup(Path(d), ["192.168.50.7", "8.8.8.8", None]) == {}
     assert time.monotonic() - started < 0.4
     time.sleep(0.8)
-    assert resolver.lookup(Path(d), ["192.168.1.7"]) == {"192.168.1.7": "printer"}
-    named["save"](Path(d), "192.168.1.7", "Office printer")
-    assert resolver.lookup(Path(d), ["192.168.1.7"]) == {"192.168.1.7": "Office printer"}
+    assert resolver.lookup(Path(d), ["192.168.50.7"]) == {"192.168.50.7": "printer"}
+    named["save"](Path(d), "192.168.50.7", "Office printer")
+    assert resolver.lookup(Path(d), ["192.168.50.7"]) == {"192.168.50.7": "Office printer"}
 
 with tempfile.TemporaryDirectory() as d:
     root = Path(d)
@@ -171,9 +171,9 @@ with __import__("tempfile").TemporaryDirectory() as d:
     root = __import__("pathlib").Path(d); (root/"events").mkdir()
     db = __import__("sqlite3").connect(root/"events/events.sqlite")
     db.execute("CREATE TABLE alerts (event_id TEXT PRIMARY KEY,timestamp TEXT,severity INTEGER,signature TEXT,signature_id INTEGER,source_ip TEXT,destination_ip TEXT)")
-    db.executemany("INSERT INTO alerts VALUES (?,?,?,?,?,?,?)", [(str(i),"2026-12-29T10:00:00.000000+0000",3,"x",1,a,b) for i,(a,b) in enumerate([("192.168.1.7","192.168.1.1"),("192.168.1.158","192.168.1.71"),("192.168.1.70","192.168.1.7")])])
+    db.executemany("INSERT INTO alerts VALUES (?,?,?,?,?,?,?)", [(str(i),"2026-12-29T10:00:00.000000+0000",3,"x",1,a,b) for i,(a,b) in enumerate([("192.168.50.7","192.168.50.1"),("192.168.50.10","192.168.50.50"),("192.168.50.70","192.168.50.7")])])
     db.commit(); db.close()
     q = lambda s: runpy.run_path(str(__import__("pathlib").Path(__file__).with_name("alert-view-v017.py")))["query"](root,"all",s,"all")["counts"]["all"]
-    assert q("192.168.1.7") == 2 and q("192.168.1.71") == 1 and q("192.168.1.") == 3 and q("192.168.1.9") == 0, (q("192.168.1.7"), q("192.168.1."))
+    assert q("192.168.50.7") == 2 and q("192.168.50.50") == 1 and q("192.168.50.") == 3 and q("192.168.50.9") == 0, (q("192.168.50.7"), q("192.168.50."))
 
 print("HACZE_SCUTELIS_ALERT_VIEW_TEST_PASSED")

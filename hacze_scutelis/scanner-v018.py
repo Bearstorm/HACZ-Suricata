@@ -50,13 +50,32 @@ KINDS = (("vacuum", "Vacuum cleaner", "Vysávač"), ("camera", "Camera", "Kamera
          ("lock", "Lock", "Zámok"), ("fan", "Fan or air purifier", "Ventilátor alebo čistička"),
          ("cover", "Blind or gate", "Roleta alebo brána"), ("light", "Light", "Svetlo"),
          ("switch", "Switch or socket", "Vypínač alebo zásuvka"))
-# A washer or fridge exposes switches too; its name or model says what it really is.
-APPLIANCE_NAME = re.compile(r"\b(washer|refrigerator|fridge|freezer|dryer|dishwasher|oven)\b", re.I)
-APPLIANCE_MODEL = re.compile(r"^DA_|_REF_")
-# Guesses for devices nobody named, only for makers that mostly build one kind of device.
-GUESSES = ((("hikvision", "dahua"), "Probably a camera", "Pravdepodobne kamera"),
-           (("seiko epson",), "Probably a printer", "Pravdepodobne tlačiareň"),
-           (("satel",), "Probably an alarm system", "Pravdepodobne alarm"))
+# A washer or fridge exposes switches too. Makers of appliances only are enough on their own; brands
+# that build many things also need a telling name or model, so a smart plug called "Fridge" stays a plug.
+APPLIANCE_ONLY = ("miele", "bsh", "whirlpool", "electrolux", "aeg", "liebherr", "gorenje", "beko", "arcelik", "candy")
+APPLIANCE_MIXED = ("samsung", "lg", "bosch", "siemens", "haier", "hisense", "panasonic", "sharp", "midea")
+APPLIANCE_WORD = re.compile(r"\b(washer|washing machine|refrigerator|fridge|freezer|dryer|dishwasher|oven|cooktop|hob)\b", re.I)
+# Guesses from the maker, only for makers that mostly build one kind of device.
+GUESSES = (
+    (("hikvision", "dahua", "reolink", "axis communications", "amcrest", "foscam", "uniview", "hanwha vision",
+      "hanwha techwin", "vivotek", "ezviz", "imou", "mobotix", "arlo", "tiandy", "annke", "lorex", "swann", "instar"),
+     "Probably a camera", "Pravdepodobne kamera"),
+    (("seiko epson", "brother industries", "kyocera document", "lexmark", "xerox", "ricoh", "pantum", "konica minolta"),
+     "Probably a printer", "Pravdepodobne tlačiareň"),
+    (("bambu lab", "tuozhu", "prusa"), "Probably a 3D printer", "Pravdepodobne 3D tlačiareň"),
+    (("satel", "paradox", "ajax systems", "digital security controls", "jablotron", "risco", "pyronix", "texecom",
+      "visonic"), "Probably an alarm system", "Pravdepodobne alarm"),
+    (("synology", "qnap", "asustor", "terramaster"), "Probably a network storage (NAS)", "Pravdepodobne dátové úložisko (NAS)"),
+    (("ubiquiti", "mikrotik", "mikrotikls", "routerboard", "zyxel", "netgear"),
+     "Probably network equipment", "Pravdepodobne sieťový prvok"),
+    (("sonos", "bose"), "Probably a speaker", "Pravdepodobne reproduktor"),
+    (("nintendo", "sony interactive"), "Probably a game console", "Pravdepodobne herná konzola"),
+    (("roborock", "irobot", "ecovacs", "dreame"), "Probably a robot vacuum", "Pravdepodobne robotický vysávač"),
+    (("solaredge", "fronius", "sma solar", "goodwe", "growatt"), "Probably a solar inverter", "Pravdepodobne solárny menič"),
+    (("raspberry pi",), "Probably a Raspberry Pi computer", "Pravdepodobne počítač Raspberry Pi"),
+    (("espressif", "tuya", "shelly", "itead"), "Probably a smart home device", "Pravdepodobne prvok inteligentnej domácnosti"),
+    (APPLIANCE_ONLY, "Probably a home appliance", "Pravdepodobne domáci spotrebič"),
+)
 PLACEHOLDERS = ("manufacturer", "model", "unknown", "none")
 FIXED_KINDS = {"self": ("Home Assistant", "Home Assistant"), "router": ("Router", "Router")}
 
@@ -179,9 +198,17 @@ def known_text(value):
     return "" if value.lower() in PLACEHOLDERS else value
 
 
-def guess(maker):
+def made_by(maker, words):
     lower = maker.lower()
-    return next(((en, sk) for words, en, sk in GUESSES if any(re.search(r"\b" + w + r"\b", lower) for w in words)), None)
+    return any(re.search(r"\b" + re.escape(word) + r"\b", lower) for word in words)
+
+
+def guess(maker):
+    return next(((en, sk) for words, en, sk in GUESSES if made_by(maker, words)), None)
+
+
+def appliance(maker, text):
+    return made_by(maker, APPLIANCE_ONLY) or (made_by(maker, APPLIANCE_MIXED) and bool(APPLIANCE_WORD.search(text)))
 
 
 def home_assistant(records):
@@ -192,8 +219,8 @@ def home_assistant(records):
             continue
         domains = [str(d) for d in record.get("domains") or [] if isinstance(d, str)]
         kind = next((k for k, _, _ in KINDS if k in domains), "")
-        if kind not in ("vacuum", "camera") and (APPLIANCE_NAME.search(_text(record.get("name")))
-                                                 or APPLIANCE_MODEL.search(_text(record.get("model")))):
+        if kind not in ("vacuum", "camera", "media_player", "climate", "fan") and appliance(
+                _text(record.get("maker")), _text(record.get("name")) + " " + _text(record.get("model")).replace("_", " ")):
             kind = "appliance"
         info = {"name": _text(record.get("name")), "maker": known_text(record.get("maker")),
                 "model": known_text(record.get("model")), "area": _text(record.get("area")), "kind": kind}
@@ -391,9 +418,8 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
             maker = t("Private (random) address", "Súkromná (náhodná) adresa")
         name = mine or ("Home Assistant" if device.get("kind") == "self" else _text(device.get("name")))
         unknown = not (name or device.get("kind") == "router")
-        hint = guess(maker) if unknown else None
-        hint = t(*hint) if hint else ""
-        if hint and not kind:
+        hint = "" if kind or device.get("kind") == "router" else t(*(guess(maker) or ("", "")))
+        if hint:
             kind = hint + t(" (guessed from the maker)", " (odhad podľa výrobcu)")
         rows.append({"hint": hint, "mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
     test = {"all": lambda r: r["device"].get("online"), "unknown": lambda r: r["device"].get("online") and r["unknown"],
@@ -424,8 +450,8 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
         elif row["device"].get("kind") == "router":
             title = "Router"
         else:
-            title = row["hint"] or t("Unknown device", "Neznáme zariadenie")
-        shown_kind = "" if row["kind"] == title or row["hint"] else row["kind"]
+            title = (row["hint"] if row["unknown"] else "") or t("Unknown device", "Neznáme zariadenie")
+        shown_kind = (row["hint"] if row["hint"] != title else "") if row["hint"] else "" if row["kind"] == title else row["kind"]
         about = " · ".join(x for x in (shown_kind, row["maker"]) if x) or "—"
         source = (t("Recognised from the network", "Rozpoznané zo siete") if device.get("kind") in FIXED_KINDS and not (typed.get(row["ip"]) or device.get("known"))
                   else t("Your name", "Tvoj názov") if typed.get(row["ip"]) and device.get("online")
