@@ -151,6 +151,9 @@ with tempfile.TemporaryDirectory() as d:
     assert "Kamera (2)" in everything and "Iný prvok inteligentnej domácnosti (1)" in everything and "Neurčený typ (1)" in everything
     cameras = s["render"](t, e, d, ("all", "", "camera"))
     assert "Porch camera" in cameras and "192.168.50.21" in cameras and "Named plug" not in cameras and "Pripojené (2)" in cameras
+    found = s["render"](t, e, d, ("all", "porch", ""))
+    assert "Pripojené (1)" in found and "Neznáme (0)" in found and "Kamera (1)" in found and "Zrušiť hľadanie" in found
+    assert "Neurčený typ (1)" not in found
     assert "dt=camera" in cameras and "Nič nezodpovedá" in s["render"](t, e, d, ("new", "", "camera"))
     assert s["parse_params"]({"dt": ["none"]}) == ("all", "", "none")
     try:

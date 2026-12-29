@@ -441,6 +441,10 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
     if not data.get("home", True):
         out += '<p role="status">' + t("Home Assistant did not answer, so names from it are missing.",
                                         "Home Assistant neodpovedal, preto chýbajú názvy z neho.") + "</p>"
+    needle = search.strip().lower()
+    if needle:  # before counting, so that every number matches what the list shows
+        rows = [r for r in rows if needle in " ".join(
+            [r["ip"], r["mac"], r["name"], r["kind"], r["maker"], r["device"].get("model", ""), r["device"].get("area", "")]).lower()]
     types = {k: t(en, sk) for k, en, sk in KINDS + GUESSED_KINDS}
     types.update({"router": "Router", "self": "Home Assistant", "none": t("Type not determined", "Neurčený typ")})
     counts = {}
@@ -461,10 +465,10 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
     out += '<p class="chips">' + "".join(
         '<a href="' + e(link(dv=v)) + '"' + (' class="on" aria-current="true"' if v == view else "") + ">" + e(labels[v])
         + " (" + str(sum(1 for r in rows if test[v](r))) + ")</a>" for v in VIEWS) + "</p>"
-    needle = search.strip().lower()
-    shown = [r for r in rows if test[view](r) and (not needle or needle in " ".join(
-        [r["ip"], r["mac"], r["name"], r["kind"], r["maker"], r["device"].get("model", ""), r["device"].get("area", "")]).lower())]
+    shown = [r for r in rows if test[view](r)]
     shown.sort(key=lambda r: ipaddress.ip_address(r["ip"]))
+    if search:
+        out += '<p><a href="' + e(link(dq="")) + '">' + t("Clear search", "Zrušiť hľadanie") + "</a></p>"
     if not shown:
         out += "<p>" + t("Nothing matches.", "Nič nezodpovedá filtru.") + "</p>"
     for index, row in enumerate(shown):

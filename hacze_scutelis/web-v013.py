@@ -329,7 +329,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     extras = "".join('<label><input type="checkbox" name="extra" form="settings-form" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed" form="settings-form">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" form="settings-form" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.18.3")),
+    rows = [(t("Version","Verzia"), status.get("version","0.18.4")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),

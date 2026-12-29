@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.18.4 · Unreleased / Nevydané
+
+- The counts in the device list follow the search text.
+
+- Počty v zozname zariadení sa riadia hľadaným textom.
+
 ## 0.18.3 · Unreleased / Nevydané
 
 - Devices can be filtered by type. The guess from the maker is shown in the list only for unnamed devices; named ones keep it in the detail.
