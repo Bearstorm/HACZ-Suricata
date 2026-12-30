@@ -1,5 +1,23 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.20.2 · Unreleased / Nevydané
+
+- Items in Home Assistant notifications can be selected: they open that device or alert with buttons to decide. The events carry the same address as `url`.
+- A device can be marked as suspicious. It gets a red label and its own filter. The mark does not disconnect the device.
+- A name lookup that a DNS server at home passes on is one alert of the device that asked, in the list and in notifications. The detail says where it was passed on.
+- Devices show the name they use in the network (from Home Assistant's DHCP discovery, otherwise from the local DNS), for example `xboxone` instead of only the maker.
+- New devices are collected in one notification. It says which ones Home Assistant already has, and a device leaves it once you decide.
+- A test notification can be sent from the Devices and Alerts tabs.
+- Saving a name, a device decision or a hidden alert is confirmed on the page.
+
+- Položky v upozorneniach Home Assistanta sa dajú otvoriť: ukážu dané zariadenie alebo incident s tlačidlami na rozhodnutie. Udalosti nesú rovnakú adresu ako `url`.
+- Zariadenie sa dá označiť za podozrivé. Dostane červené označenie a vlastný filter. Označenie zariadenie neodpojí.
+- Dopyt na meno, ktorý domáci DNS server posiela ďalej, je jeden incident zariadenia, ktoré sa pýtalo, v zozname aj v upozornení. Detail ukáže, kam išiel ďalej.
+- Zariadenia ukazujú názov, ktorý používajú v sieti (z DHCP v Home Assistante, inak z miestneho DNS), napríklad `xboxone` namiesto samotného výrobcu.
+- Nové zariadenia sa zbierajú v jednom upozornení. Vidno, ktoré Home Assistant už má, a po rozhodnutí z neho zariadenie zmizne.
+- Zo záložiek Zariadenia a Incidenty sa dá poslať skúšobné upozornenie.
+- Uloženie názvu, rozhodnutia o zariadení aj skrytia incidentu stránka potvrdí.
+
 ## 0.20.1 · Unreleased / Nevydané
 
 - The port check shows a result card that explains what it means and offers the next step. Saving a setting is confirmed on the page.

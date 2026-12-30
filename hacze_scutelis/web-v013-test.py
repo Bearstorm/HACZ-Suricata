@@ -117,6 +117,58 @@ with tempfile.TemporaryDirectory() as d:
             assert response.getheader("Content-Type")==m["BRAND_FILES"]["/"+name]
             assert raw==Path(__file__).with_name(name).read_bytes()
             return raw
+        # The only script opens the item chosen in a Home Assistant notification; nothing else may run.
+        conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=10)
+        TestHandler.peer="172.30.32.2"
+        conn.request("GET","/",headers=admin)
+        response=conn.getresponse()
+        policy,markup=response.getheader("Content-Security-Policy"),response.read().decode()
+        conn.close()
+        inline=re.findall(r"<script>(.*?)</script>",markup,re.S)
+        assert len(inline)==1 and "script-src '"+m["OPEN_SCRIPT_HASH"]+"'" in policy and "unsafe-inline'; form" in policy
+        assert m["OPEN_SCRIPT_HASH"]=="sha256-"+__import__("base64").b64encode(__import__("hashlib").sha256(inline[0].encode()).digest()).decode()
+        class FakeSupervisor:
+            slug="abc_hacze_scutelis"
+            status=200
+            def __init__(self,*_,**__): pass
+            def request(self,*_,**__): pass
+            def getresponse(self): return self
+            def read(self): return json.dumps({"data":{"slug":self.slug}}).encode()
+            def close(self): pass
+        __import__("os").environ["SUPERVISOR_TOKEN"]="fixture"
+        assert m["self_slug"](FakeSupervisor)=="abc_hacze_scutelis"
+        # Test notification: administrators only, and the page says how it ended.
+        g=m["page"].__globals__
+        page_token=re.search(r'name="alert_token" value="([a-f0-9]{64})"',markup).group(1)
+        real_post,posted=g["core_post"],[]
+        g["core_post"]=lambda path,payload: posted.append((path,payload)) or len(posted)<2
+        g["APP"]["slug"]="abc_x"
+        go=lambda **more: request("POST",dict({"alert_token":page_token,"back":"history"},**more),path="/notify-test")
+        assert request("POST",{"alert_token":page_token,"back":"history"},path="/notify-test",identity=user)[0]==403
+        assert go(alert_token="0"*64)[0]==403 and go(back="//x")[0]==400 and not posted
+        assert go()[0]==303 and "Toto je skúška" in posted[0][1]["message"] and "(/app/abc_x/test)" in posted[0][1]["message"]
+        assert go(back="devices")[0]==303
+        g["core_post"],g["APP"]["slug"]=real_post,None
+        assert "Skúšobné upozornenie odoslané" in request(path="/?av=important&ok=3")[1]
+        assert "upozornenie neprijal" in request(path="/?dv=all&ok=4")[1] and "priviedlo sem" in request(path="/?av=important&ok=5")[1]
+        assert "Test notification sent" in request(path="/?av=important&ok=3",language="en-US")[1]
+        assert request(path="/?av=important&ok=zz")[0]==200
+        # Names: Home Assistant first, then the local DNS, and nothing when neither answers.
+        real_ask,real_dns=g["home_socket"],g["names"].dns
+        g["home_socket"]=lambda *_: {"add":[{"mac_address":"00:00:5E:00:53:41","hostname":"xboxone"},{"hostname":None}]}
+        g["names"].dns=lambda ip: "tv" if ip=="192.168.50.42" else None
+        network={"192.168.50.41":"00:00:5e:00:53:41","192.168.50.42":"00:00:5e:00:53:42","192.168.50.43":"00:00:5e:00:53:43"}
+        assert m["network_hosts"](network)=={"00:00:5e:00:53:41":"xboxone","00:00:5e:00:53:42":"tv"}
+        g["home_socket"]=lambda *_: [{"notification_id":"hacze_scutelis_new"}]
+        assert m["notice_shown"]() is True
+        g["home_socket"]=lambda *_: []
+        assert m["notice_shown"]() is False
+        g["home_socket"]=lambda *_: None
+        assert m["notice_shown"]() is None and "00:00:5e:00:53:41" not in m["network_hosts"](network)
+        g["home_socket"],g["names"].dns=real_ask,real_dns
+        FakeSupervisor.slug="x](http://y)"
+        assert m["self_slug"](FakeSupervisor) is None and m["app_link"]("/device/x") is None
+        del __import__("os").environ["SUPERVISOR_TOKEN"]
         asset("logo-sk.svg",False)
         assert asset("favicon.ico").startswith(b"\x00\x00\x01\x00")
         assert struct.unpack(">II",asset("icon.png")[16:24])==(512,512)

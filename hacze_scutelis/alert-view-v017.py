@@ -1,7 +1,9 @@
 """Filtered, grouped alert list. Reads alerts read-only; hiding only changes what is shown."""
+import bisect
 import ipaddress
 import json
 import os
+import re
 import runpy
 import sqlite3
 import tempfile
@@ -14,6 +16,7 @@ dates = runpy.run_path(str(Path(__file__).with_name("dates-v020.py")))
 WINDOW = 200000
 SHOWN = 100
 MAX_HIDDEN = 200
+FORWARD_WITHIN = 3  # seconds between a question and the DNS server passing it on
 VIEWS = ("important", "high", "low", "all", "hidden")
 PERIODS = {"1h": 1, "24h": 24, "7d": 168, "all": None}
 
@@ -123,6 +126,81 @@ def explain(signature):
     return None
 
 
+def is_lookup(signature):
+    """True for rules about name lookups, which a DNS server at home repeats under its own address."""
+    known = explain(signature)
+    return bool(re.search(r"\bdns\b", " ".join((signature or "", (known[0][0] if known else "") or "")).lower()))
+
+
+def forwarded(rows):
+    """Match lookups that a DNS server at home passed on with the lookup that caused them.
+
+    rows: (id, timestamp, rule, source, destination). Returns {id: row of the original lookup}.
+    """
+    incoming, times = {}, {}
+    for row in rows:
+        stamp = _stamp(row[1])
+        if stamp and row[3] and row[4] and row[3] != row[4]:
+            times[row[0]] = stamp.timestamp()
+            incoming.setdefault((row[2], row[4]), []).append((times[row[0]], row))
+    for found in incoming.values():
+        found.sort(key=lambda item: item[0])
+    parents = {}
+    for row in rows:
+        if row[0] not in times or not _at_home(row[3]):
+            continue
+        asked = incoming.get((row[2], row[3]), [])
+        # The newest question that reached this server no later than it asked on.
+        place = bisect.bisect_right(asked, times[row[0]], key=lambda item: item[0])
+        for at, earlier in reversed(asked[max(0, place - 5):place]):
+            if times[row[0]] - at <= FORWARD_WITHIN and earlier[3] != row[4] and earlier[0] != row[0] and _at_home(earlier[3]):
+                parents[row[0]] = earlier
+                break
+    result = {}
+    for start, parent in parents.items():
+        seen = {start}
+        while parent[0] in parents and parent[0] not in seen:
+            seen.add(parent[0])
+            parent = parents[parent[0]]
+        if parent[0] not in seen:
+            result[start] = parent
+    return result
+
+
+def _at_home(value):
+    try:
+        return not ipaddress.ip_address(value).is_global
+    except ValueError:
+        return False
+
+
+def _merge_forwarded(db, start, rows):
+    """Count passed-on lookups with the device that asked. Returns (rows, details by group)."""
+    lookups = sorted({r[5] for r in rows if type(r[5]) is int and is_lookup(r[4])})[:200]
+    if not lookups:
+        return rows, {}
+    single = db.execute(
+        "SELECT rowid,timestamp,signature_id,substr(source_ip,1,64),substr(destination_ip,1,64),severity FROM alerts "
+        "WHERE rowid>=? AND signature_id IN (" + ",".join("?" * len(lookups)) + ") ORDER BY rowid DESC LIMIT 20000",
+        (start, *lookups)).fetchall()
+    by_id = {r[0]: r for r in single}
+    moved, passed = {}, {}
+    for child, parent in forwarded(single).items():
+        row = by_id[child]
+        away, home = (row[2], row[3], row[4], row[5]), (parent[2], parent[3], parent[4], parent[5])
+        moved[away] = moved.get(away, 0) + 1
+        where = passed.setdefault(home, {})
+        where[row[4]] = where.get(row[4], 0) + 1
+    result = []
+    for r in rows:
+        key = (r[5], r[6], r[7], r[3])
+        count = r[1] - moved.get(key, 0) + sum(passed.get(key, {}).values())
+        # A server in the middle keeps nothing of its own; its lookups are counted with the device that asked.
+        if count > 0:
+            result.append((r[0], count) + tuple(r[2:]))
+    return result, passed
+
+
 def read_hidden(root):
     try:
         value = json.loads((Path(root) / "status/hidden-alerts.json").read_text())
@@ -215,6 +293,7 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
                 "SELECT max(rowid),count(*),timestamp,severity,substr(signature,1,512),signature_id,"
                 "substr(source_ip,1,64),substr(destination_ip,1,64) FROM alerts WHERE rowid>=? "
                 "GROUP BY signature_id,source_ip,destination_ip,severity ORDER BY 1 DESC", (start,)).fetchall()
+            rows, passed = _merge_forwarded(db, start, rows)
             try:
                 requests = {tuple(r[:3]): r[3:] for r in db.execute(
                     "SELECT signature_id,source_ip,destination_ip,substr(host,1,100),substr(method,1,10),"
@@ -236,8 +315,9 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
     # Newest groups first, so the lookup budget goes to what is shown.
     names_by_ip = resolve([v for row in rows for v in (row[6], row[7])]) if resolve else {}
     for _, count, stamp, severity, signature, sid, source, destination in rows:
+        onward = passed.get((sid, source, destination, severity), {})
         if address:
-            if str(address) not in (source, destination):
+            if str(address) not in (source, destination, *onward):
                 continue
         elif needle:
             known = explain(signature)
@@ -254,7 +334,7 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
             counts[name] += count
         if view in names:
             found.append({"count": count, "timestamp": stamp, "severity": severity, "signature": signature,
-                          "sid": sid, "source": source, "destination": destination, "scope": scope,
+                          "sid": sid, "source": source, "destination": destination, "scope": scope, "onward": onward,
                           "request": requests.get((sid, source or "", destination or ""))})
     return {"groups": found[:SHOWN], "more": max(0, len(found) - SHOWN), "counts": counts, "truncated": truncated,
             "names": names_by_ip}
@@ -262,18 +342,32 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
 
 def parse_params(fields):
     """Validate the list filters from a parsed query string."""
-    if set(fields) - {"av", "ap", "aq"} or any(len(v) != 1 for v in fields.values()):
+    if set(fields) - {"av", "ap", "aq", "ao"} or any(len(v) != 1 for v in fields.values()):
         raise ValueError("invalid filters")
     view = fields.get("av", ["important"])[0]
     period = fields.get("ap", ["24h"])[0]
     search = fields.get("aq", [""])[0]
     if view not in VIEWS or period not in PERIODS or len(search) > 100:
         raise ValueError("invalid filters")
-    return view, search, period
+    opened = fields.get("ao", [""])[0]
+    if not opened:
+        return view, search, period
+    sid, *ends = opened.split("|")
+    if len(ends) != 2 or not (sid.isascii() and sid.isdigit() and len(sid) <= 10) or any(v and not _address(v) for v in ends):
+        raise ValueError("invalid filters")
+    return view, search, period, (int(sid), *ends)
 
 
-def render(t, e, number, root, params=("important", "", "24h"), token="", resolve=None, nameable=None, notify=None, saved=False):
-    view, search, period = params
+def _address(value):
+    try:
+        return len(value) <= 64 and bool(ipaddress.ip_address(value))
+    except ValueError:
+        return False
+
+
+def render(t, e, number, root, params=("important", "", "24h"), token="", resolve=None, nameable=None, notify=None, saved=False, test_form=None):
+    view, search, period = params[:3]
+    opened = params[3] if len(params) > 3 else None
     data = query(root, view, search, period, resolve=resolve)
 
     def link(**changes):
@@ -298,10 +392,13 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
                     '<option value="' + v + '"' + (" selected" if (v == "1") == notify else "") + ">" + label + "</option>"
                     for v, label in (("0", t("Off", "Vypnuté")), ("1", t("On", "Zapnuté"))))
                 + '</select></label><button type="submit">' + t("Save", "Uložiť") + "</button></form>")
-        if saved:
+        if isinstance(saved, str):  # a finished sentence from the page
+            out += saved
+        elif saved:
             out += ('<p role="status" class="done">✓ ' + t("Saved at ", "Uložené o ") + dates["clock"](datetime.now().timestamp(), t("en", "sk") == "sk") + ". "
                     + (t("High severity alerts will be announced.", "Na závažné incidenty ťa upozorním.") if notify
                        else t("Notifications are off.", "Upozorňovanie je vypnuté.")) + "</p>")
+        out += test_form(t, e, token, "history") if test_form else ""
     out += ('<form class="filters" method="get" action="./#history">'
            '<input type="search" name="aq" maxlength="100" value="' + e(search) + '" aria-label="' + t("Search", "Hľadať")
            + '" placeholder="' + t("Search device, IP or alert…", "Hľadať zariadenie, IP alebo upozornenie…") + '">'
@@ -310,6 +407,7 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
            "<button type=\"submit\">" + t("Filter", "Filtrovať") + "</button></form>")
     if data is None:
         return out + '<p>' + t("History unavailable", "História nedostupná") + "</p>"
+    before_card, card = len(out), ""
     out += '<p class="chips">' + "".join(
         '<a href="' + e(link(av=name)) + '"' + (' class="on" aria-current="true"' if name == view else "") + ">"
         + e(views[name]) + " (" + number(data["counts"][name]) + ")</a>" for name in VIEWS) + "</p>"
@@ -362,6 +460,12 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
                      + "".join(e(reasons[m]) + "<br>" for m in (marks or "").split(",") if m in reasons)
                      + '<span class="muted">' + t("Latest example. Passwords and tokens are not stored.",
                                                   "Posledný príklad. Heslá a tokeny sa neukladajú.") + "</span></p>")
+        if group["onward"]:
+            total = sum(group["onward"].values())
+            body += ("<p>" + e(device(destination)) + " " + t("is your DNS server and passed the question on to: ", "je tvoj DNS server a otázku poslal ďalej na: ")
+                     + e(", ".join(sorted(group["onward"]))) + '.<br><span class="muted">'
+                     + t("Records: ", "Záznamy: ") + number(group["count"]) + " = " + number(group["count"] - total)
+                     + t(" from this device + ", " od tohto zariadenia + ") + number(total) + t(" passed on", " preposlaných") + ".</span></p>")
         body += ("<p>" + t("Source", "Zdroj") + ": " + ip(source) + " · " + t("Destination", "Cieľ") + ": " + ip(destination)
                  + "<br><span class=\"muted\">" + e(group["signature"]) + " · SID " + e(group["sid"]) + "</span></p>")
         sid = group["sid"]
@@ -396,6 +500,12 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
                              '<input type="text" name="label" maxlength="40" value="' + e(names_by_ip.get(address, "")) + '" placeholder="'
                              + t("Name for ", "Názov pre ") + e(address) + '" aria-label="' + t("Name for ", "Názov pre ") + e(address) + '">'
                              '<button type="submit">' + t("Save name", "Uložiť názov") + "</button></form>")
+        if opened == (sid, source or "", destination or ""):
+            address = next((v for v in (source, destination) if v and nameable and nameable(v) == v), "")
+            card = ('<div class="result" role="status"><b>' + e(title) + "</b> <span class=\"muted\">" + e(when) + " · " + number(group["count"]) + "×</span>"
+                    + body + "<p>" + ('<a href="' + e("./?" + urlencode({"dv": "all", "dq": address}) + "#devices") + '">'
+                                      + t("Show the device", "Zobraziť zariadenie") + "</a> · " if address else "")
+                    + '<a href="' + e(link()) + '">' + t("Close", "Zavrieť") + "</a></p></div>")
         # A popover closes on a click anywhere outside it or with Esc, without scripts.
         target = "alert-" + str(index)
         out += ('<button type="button" class="alert ' + level + '" popovertarget="' + target + '"><span class="when">' + e(when)
@@ -404,6 +514,10 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
                 + '<div class="detail" id="' + target + '" popover><div class="head"><strong>' + e(title) + '</strong>'
                 + '<button type="button" popovertarget="' + target + '" popovertargetaction="hide" aria-label="' + t("Close", "Zavrieť")
                 + '">✕</button></div>' + body + "</div>")
+    if opened and not card:
+        card = '<p role="status">' + t("This alert is no longer in this list. It may be hidden or older.",
+                                       "Tento incident už v tomto zozname nie je. Môže byť skrytý alebo starší.") + "</p>"
+    out = out[:before_card] + card + out[before_card:]
     if form_used:
         out += ('<form id="alert-form" method="post" action="./alerts">'
                 '<input type="hidden" name="alert_token" value="' + e(token) + '">'

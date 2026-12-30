@@ -90,8 +90,9 @@ def from_states(states):
 class Names:
     """Caches automatic names so a page never waits long for a slow router or Home Assistant."""
 
-    def __init__(self, states=None, dns=reverse_dns, budget=1.0, inventory=None):
+    def __init__(self, states=None, dns=reverse_dns, budget=1.0, inventory=None, hosts=None):
         self.states, self.dns, self.budget, self.inventory = states, dns, budget, inventory
+        self.hosts = hosts
         self.home, self.home_expires = {}, 0
         self.cache, self.pending = {}, {}
         self.lock = threading.Lock()
@@ -113,10 +114,11 @@ class Names:
                 self.home = {}
         typed = read(root)
         scanned = self.inventory(root) if self.inventory else {}
+        hosts = self.hosts(root) if self.hosts else {}
         wanted = [ip for ip in dict.fromkeys(addresses) if ip and local_ip(ip) == ip]
         futures = []
         for ip in wanted:
-            if ip in typed or ip in scanned or ip in self.home:
+            if ip in typed or ip in scanned or ip in self.home or ip in hosts:
                 continue
             with self.lock:
                 if ip in self.cache and self.cache[ip][1] > now:
@@ -140,7 +142,7 @@ class Names:
             automatic = cached[0] if cached else None
             if automatic is None and future is not None and future.done() and not future.exception():
                 automatic = future.result()
-            name = typed.get(ip) or scanned.get(ip) or self.home.get(ip) or automatic
+            name = typed.get(ip) or scanned.get(ip) or self.home.get(ip) or hosts.get(ip) or automatic
             if name:
                 result[ip] = name
         return result

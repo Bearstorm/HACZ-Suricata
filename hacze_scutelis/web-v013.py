@@ -1,4 +1,6 @@
 """Local HA ingress dashboard. No direct external port or capture control."""
+import base64
+import hashlib
 import html
 import hmac
 import http.client
@@ -6,11 +8,14 @@ import socket
 import subprocess
 import json
 import os
+import re
 import runpy
 import secrets
 import signal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
+import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -89,30 +94,94 @@ def home_devices():
     finally:
         connection.close()
 
-names = device_names["Names"](home_states, inventory=network_scanner["names_by_ip"])
+# Where this app lives in Home Assistant; learned from Supervisor at start.
+APP = {"slug": None}
 
-def core_post(path, payload):
+def app_link(place):
+    """Address of a place in this app inside Home Assistant, for links in notifications."""
+    return "/app/"+APP["slug"]+place if APP["slug"] else None
+
+# Home Assistant opens an app at its first page and hands over the rest of the address in a message.
+# https://github.com/home-assistant/frontend/blob/dev/src/panels/app/ha-panel-app.ts
+OPEN_SCRIPT = (
+    'if(parent!==window){addEventListener("message",v=>{'
+    'const d=v.data;if(v.source!==parent||v.origin!==location.origin||!d||d.type!=="home-assistant/properties"||!d.route)return;'
+    'const p=String(d.route.path||""),b=String(d.route.prefix||"");let m,u;'
+    'if(m=/^\\/device\\/((?:[0-9a-f]{2}-){5}[0-9a-f]{2})$/.exec(p))u="./?dv=all&do="+encodeURIComponent(m[1].replaceAll("-",":"))+"#devices";'
+    'else if(m=/^\\/alert\\/([0-9]{1,10})\\/([0-9a-f.:]{2,45}|-)\\/([0-9a-f.:]{2,45}|-)$/.exec(p))'
+    'u="./?av=high&ap=7d&ao="+encodeURIComponent(m.slice(1).map(x=>x==="-"?"":x).join("|"))+"#history";'
+    'else if(p==="/test")u="./?av=important&ok=5#history";'
+    'if(!u||!/^\\/[a-z0-9_\\/-]+$/.test(b))return;'
+    'parent.postMessage({type:"home-assistant/navigate",path:b,options:{replace:true}},location.origin);location.replace(u)});'
+    'parent.postMessage({type:"home-assistant/subscribe-properties"},location.origin)}')
+OPEN_SCRIPT_HASH = "sha256-"+base64.b64encode(hashlib.sha256(OPEN_SCRIPT.encode()).digest()).decode()
+
+names = device_names["Names"](home_states, inventory=network_scanner["names_by_ip"], hosts=network_scanner["hosts_by_ip"])
+home_ask = runpy.run_path(str(HERE / "home-socket-v020.py"))["ask"]
+
+def home_socket(command, event=False):
+    """Read only question over the WebSocket API of Home Assistant; None without an answer."""
     token=os.environ.get("SUPERVISOR_TOKEN")
     if not token:
-        return
+        return None
+    def connect():
+        connection=SupervisorHTTP("supervisor",timeout=5)
+        connection.connect()
+        return connection.sock
+    return home_ask(connect,token,command,event)
+
+def network_hosts(found):
+    """Names of devices in the network: what Home Assistant heard from DHCP, else the local DNS."""
+    answer=home_socket("dhcp/subscribe_discovery",True)
+    heard={}
+    for item in (answer.get("add") if isinstance(answer,dict) else None) or []:
+        if isinstance(item,dict) and isinstance(item.get("hostname"),str):
+            heard[str(item.get("mac_address","")).lower()]=item["hostname"]
+    result={mac:heard[mac] for mac in found.values() if heard.get(mac)}
+    asked={mac:ip for ip,mac in found.items() if mac not in result}
+    pool=ThreadPoolExecutor(max_workers=16)
+    waiting={pool.submit(names.dns,ip):mac for mac,ip in list(asked.items())[:256]}
+    done,_=wait(waiting,timeout=6)
+    pool.shutdown(wait=False,cancel_futures=True)
+    for future in done:
+        if not future.exception() and future.result():
+            result[waiting[future]]=future.result()
+    return result
+
+NEW_DEVICES="hacze_scutelis_new"
+
+def notice_shown():
+    """True or False when Home Assistant says whether the notification is still there, otherwise None."""
+    answer=home_socket("persistent_notification/get")
+    return any(isinstance(n,dict) and n.get("notification_id")==NEW_DEVICES for n in answer) if isinstance(answer,list) else None
+
+def core_post(path, payload):
+    """Returns whether Home Assistant accepted it."""
+    token=os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        return False
     connection=SupervisorHTTP("supervisor",timeout=5)
     try:
         connection.request("POST","/core/api/"+path,body=json.dumps(payload),
             headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
-        connection.getresponse().read(65536)
+        response=connection.getresponse()
+        response.read(65536)
+        return response.status in (200,201)
     except (OSError,ValueError,http.client.HTTPException):
-        pass
+        return False
     finally:
         connection.close()
 
 def announce_devices(message, events):
     """Tell Home Assistant about devices that were not in the network before."""
     core_post("services/persistent_notification/create",{"title":"HACZE SCUTELIS","message":message,
-        "notification_id":"hacze_scutelis_new_"+str(int(time.time()))})
+        "notification_id":NEW_DEVICES})
     for event in events:
         core_post("events/hacze_scutelis_new_device",event)
 
-scanner = network_scanner["Scanner"](home_devices, announce=announce_devices)
+scanner = network_scanner["Scanner"](home_devices, announce=announce_devices, link=app_link,
+    hosts=network_hosts, shown=notice_shown,
+    dismiss=lambda: core_post("services/persistent_notification/dismiss",{"notification_id":NEW_DEVICES}))
 notifier = runpy.run_path(str(HERE / "notify-v020.py"))
 dates = runpy.run_path(str(HERE / "dates-v020.py"))
 localize = runpy.run_path(str(HERE / "localize-v020.py"))["localize"]
@@ -261,7 +330,7 @@ STYLE = (':root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--bar:#fff;--fg:#1c
     'button:active{transform:translateY(2px);border-color:var(--accent);background:var(--line)}button:disabled{opacity:.6;cursor:wait}'
     '.spinner{display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}'
     '.level.new{color:var(--accent);font-weight:600}.device .level{color:var(--good)}.device .level.new{color:var(--accent)}.device .level.off{color:var(--muted)}.detail th{width:40%}@media(min-width:701px){.alert.device{grid-template-columns:110px 130px 1fr 320px 130px}.device .who{text-align:right}}'
-    '.explain{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:12px}.explain p{margin:6px 0 0}.detail button{margin-top:8px}.rename{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.rename input[type=text]{flex:1;min-width:180px;max-width:320px}.rename button{margin:0}.request code{overflow-wrap:anywhere}.schedule{align-items:center}.schedule button{margin:0}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions form{margin:0}.done{color:var(--good);font-weight:600}.result{border:2px solid var(--accent);border-radius:10px;padding:14px;margin:12px 0}.result p{margin:8px 0}'
+    '.explain{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:12px}.explain p{margin:6px 0 0}.detail button{margin-top:8px}.rename{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.rename input[type=text]{flex:1;min-width:180px;max-width:320px}.rename button{margin:0}.request code{overflow-wrap:anywhere}.schedule{align-items:center}.schedule button{margin:0}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions form{margin:0}.done{color:var(--good);font-weight:600}.suspect,.device .level.suspect{color:var(--high);font-weight:600}.result{border:2px solid var(--accent);border-radius:10px;padding:14px;margin:12px 0}.result p{margin:8px 0}'
     '@media(max-width:700px){header{padding:0 12px}nav a{padding:14px 8px 11px}.name small{display:none}.name b{font-size:15px}main{padding-left:0;padding-right:0}.alert{grid-template-columns:1fr auto;gap:4px 12px}.alert .level{grid-row:1;grid-column:1}.alert .when{grid-row:1;grid-column:2}.alert .title{grid-column:1/-1}.alert .who{grid-column:1}.alert .count{grid-column:2}nav a{padding:12px 4px 9px;font-size:13px}}')
 
 def bars(values, label):
@@ -343,6 +412,12 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
         return slovak if sk else en
     def e(value):
         return html.escape(str(value if value is not None else "—"), quote=True)
+    if isinstance(saved,str):
+        good,text = {"changed":(True,t("Saved at ","Uložené o ")+dates["clock"](int(time.time()),sk)+"."),
+            "tested":(True,t("Test notification sent. Look at the bell in Home Assistant.","Skúšobné upozornenie odoslané. Pozri sa na zvonček v Home Assistante.")),
+            "untested":(False,t("Home Assistant did not accept the notification. Try again in a moment.","Home Assistant upozornenie neprijal. Skús to o chvíľu.")),
+            "arrived":(True,t("It works. The notification brought you here.","Funguje to. Upozornenie ťa priviedlo sem."))}[saved]
+        saved = '<p role="status" class="'+("done" if good else "suspect")+'">'+("✓ " if good else "")+text+'</p>'
     ips_html = ips_panel(t,e) + (controls_html or ips_runtime_panel(t,e))
     verdicts = "".join('<option value="'+v+'">'+t(en,slovak)+'</option>' for v,en,slovak in (
         ("all","All","Všetky"),("blocked","Blocked","Zablokované"),("detected","Detected","Detekované"),("unknown","Unknown","Neznáme")))
@@ -367,7 +442,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     extras = "".join('<label><input type="checkbox" name="extra" form="settings-form" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed" form="settings-form">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" form="settings-form" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.20.1")),
+    rows = [(t("Version","Verzia"), status.get("version","0.20.2")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
@@ -391,7 +466,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     rows = [(k, dates["day_time"](v,sk) if dates["moment"](v) else v) for k,v in rows]
     alerts_html = runpy.run_path(str(HERE / "alert-view-v017.py"))["render"](t,e,lambda v: format(v,",").replace(",","\u00a0"),ROOT,alert_params,alert_token,
         resolve=lambda addresses: names.lookup(ROOT,addresses), nameable=device_names["local_ip"],
-        notify=bool(notifier["read"](ROOT).get("on")), saved=saved)
+        notify=bool(notifier["read"](ROOT).get("on")), saved=saved, test_form=network_scanner["test_form"])
     devices_html = network_scanner["render"](t,e,ROOT,device_params,scan_token,device_names["read"](ROOT),
         scan_message or ("failed" if scanner.last=="failed" else ""),alert_token,scanner.running(),saved)
     save_button = '<button type="submit" form="settings-form">'+t("Save settings","Uložiť nastavenia")+'</button>'
@@ -474,7 +549,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
             +'<div class="tab" id="history"><section class="box"><h2>'+t("Alerts","Incidenty")+'</h2>'+alerts_html+'</section></div>'
             +'<div class="tab" id="rules"><section class="box"><h2>'+t("Rules","Pravidlá")+'</h2>'+rules_html+'</section></div>'
             +'<div class="tab" id="ips"><section class="box scroll"><h2>'+t("IPS control","Ovládanie IPS")+'</h2><p>'+t("Inline activation requires verified interfaces, administrator authorization and explicit confirmation.","Aktivácia inline IPS vyžaduje overené rozhrania, oprávnenie administrátora a výslovné potvrdenie.")+'</p>'+ips_html+'</section><section class="box scroll" id="ips-history"><h2>'+t("IPS history","História IPS")+'</h2>'+ips_history_html+'</section></div>'
-            +'<div class="tab" id="settings"><section class="box"><h2>'+t("Settings","Nastavenia")+'</h2>'+settings_html+'</section></div></main></body></html>')
+            +'<div class="tab" id="settings"><section class="box"><h2>'+t("Settings","Nastavenia")+'</h2>'+settings_html+'</section></div></main><script>'+OPEN_SCRIPT+'</script></body></html>')
 
 class Handler(BaseHTTPRequestHandler):
     # Authorization remains closed unless the reviewed Supervisor is verified.
@@ -722,7 +797,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options","nosniff")
         policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'"
         if dashboard:
-            policy+="; img-src 'self'"
+            policy+="; img-src 'self'; script-src '"+OPEN_SCRIPT_HASH+"'"
         self.send_header("Content-Security-Policy",policy)
         self.send_header("Content-Length",str(len(raw)))
         self.end_headers()
@@ -761,7 +836,7 @@ class Handler(BaseHTTPRequestHandler):
                 device_names["save"](ROOT,form.get("ip",[""])[0],form.get("label",[""])[0])
                 if form.get("back")==["devices"]:
                     self.send_response(303)
-                    self.send_header("Location","./#devices")
+                    self.send_header("Location","./?dv=all&ok=2&dr="+str(time.monotonic_ns())+"#devices")
                     self.end_headers()
                     return
                 return self.back_to_alerts(params)
@@ -859,12 +934,29 @@ class Handler(BaseHTTPRequestHandler):
             if action=="probe":
                 network_scanner["probe"](ROOT,mac)
                 return self.redirect("./?"+urlencode({"dv":"all","dp":mac,"dr":time.monotonic_ns()})+"#devices")
-            if action in ("know","forget"):
-                network_scanner["set_trusted"](ROOT,mac,action=="know")
-                return self.redirect("./?dv=all&dr="+str(time.monotonic_ns())+"#devices")
+            if action in ("know","suspect","forget"):
+                network_scanner["decide"](ROOT,mac,action)
+                threading.Thread(target=scanner.settle,args=(ROOT,),daemon=True).start()
+                return self.redirect("./?"+urlencode({"dv":"all","do":mac,"ok":"2","dr":time.monotonic_ns()})+"#devices")
             self.send(400,"Invalid action")
         except (ValueError,OSError):
             self.send(400,"Unable to save")
+
+    def notify_test_post(self):
+        form=self.small_form("alerts","alert_token",("back",))
+        if form is None:
+            return
+        if form["back"] not in ("devices","history"):
+            return self.send(400,"Invalid value")
+        sk=settings(self.headers.get("Accept-Language",""))[0]["language"]=="sk"
+        text=("Toto je skúška. Takto ťa upozorním na nové zariadenie alebo závažný incident." if sk
+              else "This is a test. A new device or a high severity alert will look like this.")
+        url=app_link("/test")
+        if url:
+            text+="\n\n[**"+("Klikni sem a over, že sa SCUTELIS otvorí" if sk else "Select this to check that SCUTELIS opens")+"**]("+url+")"
+        sent=core_post("services/persistent_notification/create",{"title":"HACZE SCUTELIS","message":text,"notification_id":"hacze_scutelis_test"})
+        self.redirect("./?"+urlencode({("dv" if form["back"]=="devices" else "av"):"all" if form["back"]=="devices" else "important",
+            "ok":"3" if sent else "4"})+"#"+form["back"])
 
     def notify_post(self):
         form=self.small_form("alerts","alert_token",("on",))
@@ -880,7 +972,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def back_to_alerts(self, params):
         self.send_response(303)
-        self.send_header("Location","./?"+urlencode({k:v for k,v in zip(("av","aq","ap"),params) if v})+"#history")
+        self.send_header("Location","./?"+urlencode({k:v for k,v in zip(("av","aq","ap"),params) if v}|{"ok":"2"})+"#history")
         self.end_headers()
     def do_GET(self):
         if not self.allowed():
@@ -903,17 +995,17 @@ class Handler(BaseHTTPRequestHandler):
             if target.path!="/" or target.netloc or target.scheme:
                 return self.send(404,"Not found")
             query=parse_qs(target.query,keep_blank_values=True,max_num_fields=6)
-            saved=query.pop("ok",None)==["1"]  # set by the redirect after saving
+            saved={"1":True,"2":"changed","3":"tested","4":"untested","5":"arrived"}.get((query.pop("ok",None) or [""])[0],False)  # set by the redirect after saving
             _, settings_token = self.admin_context("settings")
             _, alert_token = self.admin_context("alerts")
             _, scan_token = self.admin_context("scan")
-            if {"dv","dq","dp"} & set(query):
+            if {"dv","dq","dp","do"} & set(query):
                 try:
                     params=network_scanner["parse_params"](query)
                 except ValueError:
                     return self.send(400,"Invalid filters")
                 self.send(200,page(self.headers.get("Accept-Language",""),"",self.ips_controls(),settings_token=settings_token,alert_token=alert_token,device_params=params,scan_token=scan_token,saved=saved),dashboard=True)
-            elif {"av","ap","aq"} & set(query):
+            elif {"av","ap","aq","ao"} & set(query):
                 try:
                     params=alert_view["parse_params"](query)
                 except ValueError:
@@ -944,6 +1036,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.ips_post(approvals=True)
         if self.path == "/device":
             return self.device_post()
+        if self.path == "/notify-test":
+            return self.notify_test_post()
         if self.path == "/alert-notify":
             return self.notify_post()
         if self.path in ("/scan","/scan-every"):
@@ -1002,6 +1096,19 @@ class SupervisorHTTP(http.client.HTTPConnection):
         self.sock.settimeout(self.timeout)
         self.sock.connect("/run/supervisor/api/supervisor.sock")
 
+def self_slug(connection_factory=SupervisorHTTP):
+    """This app's own slug, or None; without it notifications simply have no links."""
+    connection=connection_factory("supervisor", timeout=10)
+    try:
+        connection.request("GET","/addons/self/info",headers={"Authorization":"Bearer "+os.environ["SUPERVISOR_TOKEN"]})
+        response=connection.getresponse()
+        slug=json.load(response)["data"]["slug"] if response.status==200 else None
+        return slug if isinstance(slug,str) and re.fullmatch(r"[a-z0-9_-]{1,100}",slug) else None
+    except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException):
+        return None
+    finally:
+        connection.close()
+
 def ingress_port():
     connection = SupervisorHTTP("supervisor", timeout=10)
     try:
@@ -1039,6 +1146,7 @@ def verified_supervisor(connection_factory=SupervisorHTTP):
 
 if __name__ == "__main__":
     port = ingress_port()
+    APP["slug"] = self_slug()
     trusted=verified_supervisor()
     Handler.ips_control = runpy.run_path("/opt/hacze_scutelis/ips/ips-runtime.py")["addon_control"](ROOT, enabled=trusted)
     Handler.ips_trusted_supervisor = trusted
@@ -1070,7 +1178,7 @@ if __name__ == "__main__":
                 next_storage_check=now+15
                 try:
                     scanner.tick(ROOT)
-                    notifier["check"](ROOT,announce_alerts,lambda ips: names.lookup(ROOT,ips))
+                    notifier["check"](ROOT,announce_alerts,lambda ips: names.lookup(ROOT,ips),link=app_link)
                 except (OSError,ValueError):
                     pass
                 if Handler.ips_control.status()["process"]["state"]=="running":

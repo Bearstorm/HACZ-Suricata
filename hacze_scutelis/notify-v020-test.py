@@ -48,6 +48,19 @@ with tempfile.TemporaryDirectory() as d:
     add(root, [(1, "ET TROJAN x", 9)])
     notify["check"](root, say)
     assert "High severity alert" in told[-1][0] and "Dec 29, 10:05 PM" in told[-1][0]
+    # Links lead to the alert itself, and a lookup passed on by a DNS server is one item.
+    def raw(rows):
+        db = sqlite3.connect(root / "events/events.sqlite")
+        first = db.execute("SELECT count(*) FROM alerts").fetchone()[0]
+        db.executemany("INSERT INTO alerts VALUES (?,?,1,'ET TEST DNS Lookup',11,?,?)", [(str(first + i), *r) for i, r in enumerate(rows)])
+        db.commit()
+        db.close()
+    raw([("2026-12-29T22:05:00.100000+0100", "192.168.50.20", "192.168.50.2")])
+    assert notify["check"](root, say, link=lambda place: "/app/x" + place) == 1
+    message, events = told[-1]
+    assert "(/app/x/alert/11/192.168.50.20/192.168.50.2)" in message and events[0]["url"] in message
+    raw([("2026-12-29T22:05:00.200000+0100", "192.168.50.2", ip) for ip in ("9.9.9.9", "1.1.1.1")])
+    assert notify["check"](root, say) == 0, "passed on after the previous check"
     notify["enable"](root, False, "en")
     add(root, [(1, "ET TROJAN y", 10)])
     assert notify["check"](root, say) == 0

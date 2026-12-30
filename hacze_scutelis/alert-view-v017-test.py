@@ -69,6 +69,27 @@ with tempfile.TemporaryDirectory() as d:
         except ValueError:
             pass
 
+    # A DNS server at home repeats a lookup under its own address: one alert of the device that asked.
+    with tempfile.TemporaryDirectory() as other_dir:
+        dns, rule = Path(other_dir), "ET TEST Suspicious DNS Lookup"
+        def at(seconds):
+            return (now - timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.%f%z")
+        phone, server_ip, far = "192.168.50.20", "192.168.50.2", ("9.9.9.9", "1.1.1.1", "1.0.0.1")
+        fill(dns, [(at(600), 1, rule, 8, phone, server_ip)] + [(at(599.9), 1, rule, 8, server_ip, x) for x in far]
+             + [(at(300), 1, rule, 8, "192.168.50.21", server_ip), (at(299), 1, rule, 8, server_ip, far[0])]
+             + [(at(100), 1, rule, 8, server_ip, far[1])]           # its own lookup stays its own alert
+             + [(at(50), 1, "ET MALWARE x", 9, phone, server_ip), (at(49.9), 1, "ET MALWARE x", 9, server_ip, far[0])])
+        data = view["query"](dns, "high")
+        found = {(g["sid"], g["source"], g["destination"]): (g["count"], sorted(g["onward"])) for g in data["groups"]}
+        assert found == {(8, phone, server_ip): (4, sorted(far)), (8, "192.168.50.21", server_ip): (2, [far[0]]),
+                         (8, server_ip, far[1]): (1, []), (9, phone, server_ip): (1, []), (9, server_ip, far[0]): (1, [])}, found
+        assert data["counts"]["high"] == 9, "no record is lost"
+        assert [g["source"] for g in view["query"](dns, "high", "1.0.0.1")["groups"]] == [phone]
+        view["change_hidden"](dns, "hide", 8, phone)
+        assert view["query"](dns, "high")["counts"] == {"important": 5, "high": 5, "low": 0, "all": 5, "hidden": 4}
+        chain = [(1, at(9), 8, phone, server_ip), (2, at(8.9), 8, server_ip, "192.168.50.1"), (3, at(8.8), 8, "192.168.50.1", far[0])]
+        assert {k: v[0] for k, v in view["forwarded"](chain).items()} == {2: 1, 3: 1}
+
     web["page"].__globals__["ROOT"] = root
 
     class TestHandler(web["Handler"]):
@@ -97,7 +118,7 @@ with tempfile.TemporaryDirectory() as d:
 
     try:
         code, page, _ = request("/?av=all&ap=all")
-        assert code == 200 and "<script>" not in page and "&lt;script&gt;old" in page
+        assert code == 200 and "<script>old" not in page and page.count("<script>") == 1 and "&lt;script&gt;old" in page
         assert "Password sent without encryption" in page and 'id="alert-form"' in page
         token = re.search(r'name="alert_token" value="([a-f0-9]{64})"', page).group(1)
         other = request("/?av=all", identity={**admin, "X-Remote-User-Groups": "system-users"})[1]
@@ -113,9 +134,15 @@ with tempfile.TemporaryDirectory() as d:
         assert request("/alerts", dict(base, hide="99|"))[0] == 400
         assert view["read_hidden"](root) == []
         code, _, location = request("/alerts", dict(base, hide="3|192.0.2.4", confirm=["3|192.0.2.4"]))
-        assert code == 303 and location == "./?av=all&ap=24h#history"
+        assert code == 303 and location == "./?av=all&ap=24h&ok=2#history"
         assert request("/alerts", dict(base, hide="2|"))[0] == 303
         assert len(view["read_hidden"](root)) == 2
+        # Opened from a notification: the alert is shown first with its decision; odd addresses are refused.
+        opened = request("/?" + urlencode({"av": "all", "ap": "7d", "ao": "4|192.0.2.5|192.0.2.1"}))[1]
+        assert opened.index('class="result"') < opened.index('class="alert ')
+        assert "no longer in this list" in request("/?" + urlencode({"av": "high", "ao": "3|192.0.2.4|192.0.2.8"}))[1]
+        for bad in ("x|192.0.2.4|", "3|<b>|", "3|192.0.2.4", "3|192.0.2.4||"):
+            assert request("/?" + urlencode({"ao": bad}))[0] == 400, bad
         # Naming: administrator only, home addresses only, searchable by name.
         naming = dict(base, ip="192.0.2.4", label="x")
         assert request("/names", naming)[0] == 400

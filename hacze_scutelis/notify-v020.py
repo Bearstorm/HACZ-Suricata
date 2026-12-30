@@ -1,4 +1,5 @@
 """Tells Home Assistant about new high severity alerts. Reads alerts read-only."""
+import ipaddress
 import json
 import os
 import re
@@ -66,8 +67,10 @@ def enable(root, on, language):
                   "last": _newest(root) if on else None, "sent": {}})
 
 
-def check(root, announce, names=None, now=None):
-    """Announce what arrived since the last call. Returns the number of announced groups."""
+def check(root, announce, names=None, now=None, link=None):
+    """Announce what arrived since the last call. Returns the number of announced groups.
+
+    link turns a place in the app into its address in Home Assistant, or None when that is not known."""
     state = read(root)
     if not state.get("on"):
         return 0
@@ -84,6 +87,9 @@ def check(root, announce, names=None, now=None):
             rows = db.execute(
                 "SELECT rowid,substr(signature,1,300),signature_id,substr(source_ip,1,64),substr(destination_ip,1,64),timestamp "
                 "FROM alerts WHERE rowid>? AND severity=1 ORDER BY rowid LIMIT 1000", (max(last, top - WINDOW),)).fetchall()
+            before = db.execute(  # the question may have been stored just before the previous check
+                "SELECT rowid,substr(signature,1,300),signature_id,substr(source_ip,1,64),substr(destination_ip,1,64),timestamp "
+                "FROM alerts WHERE rowid>? AND rowid<=? AND severity=1", (last - 1000, last)).fetchall() if rows else []
         finally:
             db.close()
     except (sqlite3.Error, OSError):
@@ -91,8 +97,11 @@ def check(root, announce, names=None, now=None):
     state["last"] = rows[-1][0] if len(rows) == 1000 else top
     sent = {k: v for k, v in state.get("sent", {}).items() if type(v) is int and now - v < REPEAT_AFTER}
     hidden = {(r["sid"], r.get("source")) for r in view["read_hidden"](root)}
+    passed_on = view["forwarded"]([(r[0], r[5], r[2], r[3], r[4]) for r in before + rows if view["is_lookup"](r[1])])
     fresh = {}
-    for _, signature, sid, source, destination, stamp in rows:
+    for row, signature, sid, source, destination, stamp in rows:
+        if row in passed_on:  # announced as the device that asked, not as the DNS server repeating it
+            continue
         key = "%s|%s|%s" % (sid, source, destination)
         if key in sent or (sid, None) in hidden or (sid, source) in hidden:
             continue
@@ -110,16 +119,29 @@ def check(root, announce, names=None, now=None):
 
     known = names([ip for item in fresh.values() for ip in item[2:4]]) if names else {}
     device = lambda ip: plain(known[ip]) + " " + ip if ip in known else str(ip or "—")
-    lines, events = [], []
+    def place(sid, source, destination):
+        parts = []
+        for value in (source, destination):
+            try:
+                parts.append(str(ipaddress.ip_address(value)) if value else "-")
+            except ValueError:
+                return None
+        return link("/alert/%d/%s/%s" % (sid, *parts)) if link and type(sid) is int and "%" not in "".join(parts) else None
+
+    lines, events, linked = [], [], False
     for signature, sid, source, destination, stamp in fresh.values():
         explained = view["explain"](signature)
         title = (explained[0][1 if slovak else 0] if explained else None) or plain(signature)
-        lines.append("- " + dates["day_time"](stamp, slovak, True) + " · **" + title + "** · "
+        url = place(sid, source, destination)
+        linked = linked or bool(url)
+        lines.append("- " + dates["day_time"](stamp, slovak, True) + " · " + ("[**" + title + "**](" + url + ")" if url else "**" + title + "**") + " · "
                      + device(source) + " → " + device(destination))
-        events.append({"signature": plain(signature), "signature_id": sid, "source": source, "destination": destination})
+        events.append({"signature": plain(signature), "signature_id": sid, "source": source, "destination": destination,
+                       **({"url": url} if url else {})})
     if len(lines) > MAX_LISTED:
         lines = lines[:MAX_LISTED] + ["- … +" + str(len(fresh) - MAX_LISTED)]
     message = (("Závažný incident v tvojej sieti:" if slovak else "High severity alert in your network:")
-               + "\n\n" + "\n".join(lines) + "\n\nHACZE SCUTELIS → " + ("Incidenty" if slovak else "Alerts"))
+               + "\n\n" + "\n".join(lines) + "\n\n" + (("Klikni na incident a rozhodni, či je v poriadku." if slovak else "Select an alert to decide whether it is fine.")
+                                         if linked else "HACZE SCUTELIS → " + ("Incidenty" if slovak else "Alerts")))
     announce(message, events[:MAX_LISTED])
     return len(fresh)
