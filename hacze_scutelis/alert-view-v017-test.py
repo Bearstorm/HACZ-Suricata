@@ -54,6 +54,18 @@ with tempfile.TemporaryDirectory() as d:
     assert limited["truncated"] and limited["counts"]["all"] == 4
     assert view["explain"]("unknown rule") is None
 
+    # Questions for everyday endings are information; hostile ones and anything of high severity stay important.
+    for signature, before, after in (("ET DNS Query for .cc TLD", 2, 3), ("ET DNS Query for .to TLD", 2, 3), ("ET INFO Observed DNS Query to .biz TLD", 2, 3),
+                                     ("ET DNS Query to a *.top domain - Likely Hostile", 2, 2), ("ET DYN_DNS DYNAMIC_DNS Query to a Suspicious no-ip Domain", 2, 2),
+                                     ("ET DNS Query for .cc TLD", 1, 1), ("ET MALWARE x .cc TLD", 2, 2), ("ET INFO OpenAI API Domain in DNS Lookup (api .openai .com)", 2, 2)):
+        assert view["level_of"](before, signature) == after, signature
+        assert signature.startswith("ET MALWARE") or all(view["explain"](signature)[0]), signature
+    assert view["explain"]("ET DNS Query for .cc TLD")[0][1].endswith(".cc") and view["explain"]("ET DNS Query for .to TLD")[0][1].endswith(".to")
+    with tempfile.TemporaryDirectory() as calm:
+        fill(Path(calm), [(stamp(5), 2, "ET DNS Query for .cc TLD", 21, "192.0.2.4", "192.0.2.8")] * 3 + [(stamp(4), 2, "ET DNS Query to a *.top domain - Likely Hostile", 22, "192.0.2.4", "192.0.2.8")])
+        data = view["query"](Path(calm))
+        assert data["counts"] == {"important": 1, "high": 0, "low": 3, "all": 4, "hidden": 0} and [g["sid"] for g in data["groups"]] == [22]
+        assert view["query"](Path(calm), "low")["groups"][0]["severity"] == 3
     view["change_hidden"](root, "hide", 2, None)
     view["change_hidden"](root, "hide", 3, "192.0.2.4")
     data = view["query"](root, "hidden")

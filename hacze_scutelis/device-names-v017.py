@@ -2,6 +2,7 @@
 import ipaddress
 import json
 import os
+import re
 import socket
 import tempfile
 import threading
@@ -10,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 MAX_NAMES = 500
+MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}\Z")
 MAX_LENGTH = 40
 MAX_LOOKUPS = 64
 LOCAL = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"))
@@ -36,12 +38,31 @@ def read(root):
         return {}
 
 
+def read_devices(root):
+    """Names given to devices themselves, by hardware address. They stay when the address changes."""
+    try:
+        value = json.loads((Path(root) / "status/device-names-by-device.json").read_text())
+        return {mac: clean(name) for mac, name in value.items() if MAC.match(mac) and isinstance(name, str) and clean(name)}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def bind(root, ip, mac):
+    """A name typed for an address moves to the device that has it."""
+    name = read(root).get(ip)
+    if name:
+        if mac not in read_devices(root):
+            save(root, mac, name)
+        save(root, ip, "")
+
+
 def save(root, ip, name):
-    """Set one name; an empty name removes it."""
-    ip = local_ip(ip)
+    """Set one name of an address or of a device (hardware address); an empty name removes it."""
+    device = bool(MAC.match(str(ip)))
+    ip = str(ip) if device else local_ip(ip)
     if ip is None:
         raise ValueError("only home network addresses can be named")
-    names = read(root)
+    names = read_devices(root) if device else read(root)
     name = clean(name)
     if name:
         if ip not in names and len(names) >= MAX_NAMES:
@@ -49,7 +70,7 @@ def save(root, ip, name):
         names[ip] = name
     else:
         names.pop(ip, None)
-    path = Path(root) / "status/device-names.json"
+    path = Path(root) / ("status/device-names-by-device.json" if device else "status/device-names.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".names-")
     try:
@@ -90,9 +111,9 @@ def from_states(states):
 class Names:
     """Caches automatic names so a page never waits long for a slow router or Home Assistant."""
 
-    def __init__(self, states=None, dns=reverse_dns, budget=1.0, inventory=None, hosts=None):
+    def __init__(self, states=None, dns=reverse_dns, budget=1.0, inventory=None, hosts=None, holders=None):
         self.states, self.dns, self.budget, self.inventory = states, dns, budget, inventory
-        self.hosts = hosts
+        self.hosts, self.holders = hosts, holders
         self.home, self.home_expires = {}, 0
         self.cache, self.pending = {}, {}
         self.lock = threading.Lock()
@@ -104,6 +125,11 @@ class Names:
             self.cache[ip] = (name, time.monotonic() + (3600 if name else 600))
             self.pending.pop(ip, None)
 
+    def forget(self, ip):
+        """The address went to another device; an old answer of the DNS is worthless."""
+        with self.lock:
+            self.cache.pop(ip, None)
+
     def lookup(self, root, addresses):
         now = time.monotonic()
         if self.states and now >= self.home_expires:
@@ -113,6 +139,9 @@ class Names:
             except Exception:  # names are optional; the alert list must still open
                 self.home = {}
         typed = read(root)
+        if self.holders:  # address -> device that has it now
+            own = read_devices(root)
+            typed.update({ip: own[mac] for ip, mac in self.holders(root).items() if mac in own})
         scanned = self.inventory(root) if self.inventory else {}
         hosts = self.hosts(root) if self.hosts else {}
         wanted = [ip for ip in dict.fromkeys(addresses) if ip and local_ip(ip) == ip]

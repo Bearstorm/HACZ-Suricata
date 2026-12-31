@@ -1,5 +1,19 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.20.3 · Unreleased / Nevydané
+
+- Alerts, typed names and hidden alerts now belong to the device instead of its IP address. After a router change or a new address, old alerts are no longer shown under the device that has the address today.
+- When it is not known who had an address, for example in records from before this update, only the address is shown.
+- A device's alerts are found at every address it had.
+- Questions for addresses ending in .cc, .to and .biz are shown as low severity, because ordinary services use them. The recorded severity and the sensors do not change.
+- Plain explanations for questions for .cc, .to, .biz and .top, for dynamic DNS and for OpenAI.
+
+- Incidenty, zadané názvy aj skrytia patria zariadeniu, nie jeho IP adrese. Po výmene routera alebo zmene adresy sa staré incidenty už neukážu pod zariadením, ktoré má adresu dnes.
+- Keď nevedno, kto adresu mal, napríklad v záznamoch spred tejto aktualizácie, ukáže sa iba adresa.
+- Incidenty zariadenia sa nájdu na každej adrese, ktorú malo.
+- Dopyty na adresy s koncovkou .cc, .to a .biz sú medzi nízkou závažnosťou, lebo ich používajú bežné služby. Zaznamenaná závažnosť ani senzory sa nemenia.
+- Zrozumiteľné vysvetlenia pre dopyty na .cc, .to, .biz a .top, dynamické DNS a OpenAI.
+
 ## 0.20.2 · Unreleased / Nevydané
 
 - Items in Home Assistant notifications can be selected: they open that device or alert with buttons to decide. The events carry the same address as `url`.

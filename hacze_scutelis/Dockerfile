@@ -84,6 +84,7 @@ COPY alert-view-v017.py /alert-view-v017.py
 COPY device-names-v017.py /device-names-v017.py
 COPY scanner-v018.py /scanner-v018.py
 COPY dates-v020.py /dates-v020.py
+COPY addresses-v020.py /addresses-v020.py
 COPY home-socket-v020.py /home-socket-v020.py
 COPY notify-v020.py /notify-v020.py
 COPY localize-v020.py /localize-v020.py

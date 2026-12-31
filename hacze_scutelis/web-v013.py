@@ -116,7 +116,30 @@ OPEN_SCRIPT = (
     'parent.postMessage({type:"home-assistant/subscribe-properties"},location.origin)}')
 OPEN_SCRIPT_HASH = "sha256-"+base64.b64encode(hashlib.sha256(OPEN_SCRIPT.encode()).digest()).decode()
 
-names = device_names["Names"](home_states, inventory=network_scanner["names_by_ip"], hosts=network_scanner["hosts_by_ip"])
+addresses = runpy.run_path(str(HERE / "addresses-v020.py"))
+names = device_names["Names"](home_states, inventory=network_scanner["names_by_ip"], hosts=network_scanner["hosts_by_ip"],
+    holders=lambda root: {ip:spans[-1][0] for ip,spans in addresses["History"](root).data.items()})
+
+def people():
+    """Name of every known device by its hardware address."""
+    return {**network_scanner["names_by_mac"](ROOT),**device_names["read_devices"](ROOT)}
+
+observer = addresses["Observer"]()
+
+def follow_addresses():
+    """Remember who has which address, from the neighbours this computer already knows. Sends nothing."""
+    try:
+        network=network_scanner["home_network"]()
+        found=network_scanner["neighbours"](network["interface"],network["network"])
+        if network.get("mac"):
+            found[network["address"]]=network["mac"]
+        for ip,mac,first in observer.observe(ROOT,found,network["address"]):
+            names.forget(ip)
+            if first:
+                device_names["bind"](ROOT,ip,mac)
+                alert_view["bind_hidden"](ROOT,ip,mac)
+    except Exception:  # without it the list shows addresses only
+        pass
 home_ask = runpy.run_path(str(HERE / "home-socket-v020.py"))["ask"]
 
 def home_socket(command, event=False):
@@ -442,7 +465,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     extras = "".join('<label><input type="checkbox" name="extra" form="settings-form" value="'+e(v)+'"'+(" checked" if v in opts.get("additional_sources",[]) else "")+'> '+e(v)+'</label>' for v in feeds["EXTRA"])
     interval = opts.get("update_interval_hours",24)
     feed_form = ('<h3>'+t("Rule sources","Zdroje pravidiel")+'</h3><label for="feed">'+t("Primary source","Hlavný zdroj")+'</label><select id="feed" name="feed" form="settings-form">'+primary+'</select><p>'+t("ET Pro requires a subscription key in the add-on configuration.","ET Pro vyžaduje predplatiteľský kľúč v konfigurácii doplnku.")+'</p>'+extras+'<label for="interval">'+t("Update interval (hours)","Interval aktualizácie (hodiny)")+'</label><input id="interval" type="number" min="6" max="24" name="interval" form="settings-form" value="'+e(interval)+'"><p>'+t("Changes apply at the next scheduled update.","Zmeny sa prejavia pri najbližšej plánovanej aktualizácii.")+'</p>')
-    rows = [(t("Version","Verzia"), status.get("version","0.20.2")),
+    rows = [(t("Version","Verzia"), status.get("version","0.20.3")),
             (t("Live monitoring","Živé monitorovanie"), t("Process running — verify packets","Proces beží — overiť pakety") if capture["live_capture"] else t("Off / unavailable","Vypnuté / nedostupné")),
             (t("Active card","Aktívna karta"), capture.get("active_interface")),
             (t("Capture status","Stav zberu"), capture["capture_reason"]),
@@ -464,11 +487,12 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
             (t("Last alert","Posledný incident"), events.get("last_alert")),
             (t("MQTT integration","Integrácia MQTT"), t("Optional","Voliteľná"))]
     rows = [(k, dates["day_time"](v,sk) if dates["moment"](v) else v) for k,v in rows]
+    book = addresses["History"](ROOT)
     alerts_html = runpy.run_path(str(HERE / "alert-view-v017.py"))["render"](t,e,lambda v: format(v,",").replace(",","\u00a0"),ROOT,alert_params,alert_token,
-        resolve=lambda addresses: names.lookup(ROOT,addresses), nameable=device_names["local_ip"],
+        resolve=lambda addresses: names.lookup(ROOT,addresses), nameable=device_names["local_ip"], people=people,
         notify=bool(notifier["read"](ROOT).get("on")), saved=saved, test_form=network_scanner["test_form"])
-    devices_html = network_scanner["render"](t,e,ROOT,device_params,scan_token,device_names["read"](ROOT),
-        scan_message or ("failed" if scanner.last=="failed" else ""),alert_token,scanner.running(),saved)
+    devices_html = network_scanner["render"](t,e,ROOT,device_params,scan_token,{**device_names["read"](ROOT),**device_names["read_devices"](ROOT)},
+        scan_message or ("failed" if scanner.last=="failed" else ""),alert_token,scanner.running(),saved,followed=bool(book.data))
     save_button = '<button type="submit" form="settings-form">'+t("Save settings","Uložiť nastavenia")+'</button>'
     admin_only = '<p class="muted">'+t("Changes are available to administrators only.","Zmeny môže robiť iba správca.")+'</p>'
     settings_html = admin_only
@@ -492,7 +516,7 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
         scale,unit=(10**9,t("bn","mld")) if value >= 10**9 else (10**6,t("M","mil."))
         text=format(value/scale,".2f")
         return (text.replace(".",",") if sk else text)+"\u00a0"+unit
-    day = runpy.run_path(str(HERE / "alert-history-v014.py"))["overview"](ROOT)
+    day = runpy.run_path(str(HERE / "alert-history-v014.py"))["overview"](ROOT,who=book.who)
     def card(value,label,chart="",kind=""):
         return '<div class="stat '+kind+'"><strong>'+e(value)+'</strong>'+e(label)+chart+'</div>'
     processed, dropped = events.get("packets_processed"), events.get("packets_dropped")
@@ -518,14 +542,15 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
     elif not day["sources"]:
         sources_html = '<p>'+t("No alerts in the last 24 hours","Za 24 hodín žiadne incidenty")+'</p>'
     else:
-        known = names.lookup(ROOT,[ip for ip,_ in day["sources"]])
-        def source(ip):
+        known, others = names.lookup(ROOT,[ip for (ip,_),_ in day["sources"]]), people()
+        def source(ip,who):
             if not ip:
                 return "—"
-            text = known[ip]+" ("+ip+")" if ip in known else ip
-            return '<a href="'+e("./?"+urlencode({"av":"all","ap":"24h","aq":ip})+"#history")+'">'+e(text)+'</a>'
+            name = None if who==addresses["UNKNOWN"] else (known.get(ip) if who is None or who==book.current(ip) else None) or others.get(who)
+            text = name+" ("+ip+")" if name else ip
+            return '<a href="'+e("./?"+urlencode({"av":"all","ap":"24h","aq":alert_view["subject_of"](ip,who)})+"#history")+'">'+e(text)+'</a>'
         sources_html = '<table><tr><th>'+t("Source device","Zdrojové zariadenie")+'</th><th>'+t("Alerts","Incidenty")+'</th></tr>'+"".join(
-            '<tr><td>'+source(ip)+'</td><td>'+number(count)+'</td></tr>' for ip,count in day["sources"])+'</table>'
+            '<tr><td>'+source(*end)+'</td><td>'+number(count)+'</td></tr>' for end,count in day["sources"])+'</table>'
         if day["truncated"]:
             sources_html += '<p class="muted">'+t("Counted from the newest 50,000 alerts.","Počítané z najnovších 50 000 incidentov.")+'</p>'
     state = t("Capture running","Zber beží")+" · "+str(capture.get("active_interface") or "—") if capture["live_capture"] else t("Capture off or unavailable","Zber vypnutý alebo nedostupný")
@@ -1176,9 +1201,10 @@ if __name__ == "__main__":
             now=time.monotonic()
             if now>=next_storage_check:
                 next_storage_check=now+15
+                follow_addresses()
                 try:
                     scanner.tick(ROOT)
-                    notifier["check"](ROOT,announce_alerts,lambda ips: names.lookup(ROOT,ips),link=app_link)
+                    notifier["check"](ROOT,announce_alerts,lambda ips: names.lookup(ROOT,ips),link=app_link,people=people)
                 except (OSError,ValueError):
                     pass
                 if Handler.ips_control.status()["process"]["state"]=="running":

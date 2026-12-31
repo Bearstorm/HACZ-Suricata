@@ -607,15 +607,22 @@ def names_by_ip(root):
     """Names Home Assistant gave to scanned devices, for the alert list."""
     result = {}
     for device in sorted(load(root)["devices"].values(), key=lambda d: d.get("last", 0)):
-        name = "Home Assistant" if device.get("kind") == "self" else _text(device.get("name"))
-        if name:
-            result[device["ip"]] = name
-    return result
+        # The device seen last at an address has it; an older one must not lend it a name.
+        result[device["ip"]] = "Home Assistant" if device.get("kind") == "self" else _text(device.get("name"))
+    return {ip: name for ip, name in result.items() if name}
+
+
+def names_by_mac(root):
+    """The best automatic name of every device, wherever it is now."""
+    names = {mac: "Home Assistant" if d.get("kind") == "self" else _text(d.get("name")) or _text(d.get("host"))
+             for mac, d in load(root)["devices"].items()}
+    return {mac: name for mac, name in names.items() if name}
 
 
 def hosts_by_ip(root):
     """Names devices use in the network, when nothing better is known."""
-    return {d["ip"]: _text(d.get("host")) for d in sorted(load(root)["devices"].values(), key=lambda d: d.get("last", 0)) if _text(d.get("host"))}
+    hosts = {d["ip"]: _text(d.get("host")) for d in sorted(load(root)["devices"].values(), key=lambda d: d.get("last", 0))}
+    return {ip: name for ip, name in hosts.items() if name}
 
 
 def parse_params(fields):
@@ -658,15 +665,15 @@ def decisions(t, e, token, row):
     return out
 
 
-def name_form(t, e, name_token, ip, typed):
+def name_form(t, e, name_token, ip, typed, mac):
     return ('<form class="rename" method="post" action="./names"><input type="hidden" name="alert_token" value="'
-            + e(name_token) + '"><input type="hidden" name="back" value="devices"><input type="hidden" name="ip" value="' + e(ip) + '">'
-            '<input type="text" name="label" maxlength="40" value="' + e(typed.get(ip, "")) + '" placeholder="'
+            + e(name_token) + '"><input type="hidden" name="back" value="devices"><input type="hidden" name="ip" value="' + e(mac) + '">'
+            '<input type="text" name="label" maxlength="40" value="' + e(typed.get(mac) or typed.get(ip, "")) + '" placeholder="'
             + t("Your name for it", "Tvoj názov pre zariadenie") + '" aria-label="' + t("Name for ", "Názov pre ") + e(ip) + '">'
             '<button type="submit">' + t("Save name", "Uložiť názov") + "</button></form>")
 
 
-def render(t, e, root, params=("all", ""), token="", typed=None, message="", name_token="", running=False, saved=False):
+def render(t, e, root, params=("all", ""), token="", typed=None, message="", name_token="", running=False, saved=False, followed=False):
     view, search = params[:2]
     selected = params[2] if len(params) > 2 else ""
     data = load(root)
@@ -731,7 +738,7 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
     rows = []
     for mac, device in data["devices"].items():
         ip = device["ip"]
-        mine = typed.get(ip) if device.get("online") else None
+        mine = typed.get(mac) or (typed.get(ip) if device.get("online") else None)
         maker = _text(device.get("maker"))
         kind = kinds.get(device.get("kind"), "")
         if not maker and random_mac(mac):
@@ -750,7 +757,7 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
             kind = hint + (t(" (guessed from open ports)", " (odhad podľa portov)") if by_port
                            else t(" (guessed from the maker)", " (odhad podľa výrobcu)"))
         host = "" if name else _text(device.get("host"))
-        rows.append({"host": host, "label": name or host, "probed": probed, "trusted": mac in mine_known, "suspect": mac in suspected, "hint": hint, "category": category, "mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
+        rows.append({"mine": bool(mine), "host": host, "label": name or host, "probed": probed, "trusted": mac in mine_known, "suspect": mac in suspected, "hint": hint, "category": category, "mac": mac, "ip": ip, "device": device, "name": name, "kind": kind, "maker": maker, "unknown": unknown})
     test = {"all": lambda r: r["device"].get("online"), "unknown": lambda r: r["device"].get("online") and r["unknown"],
             "new": lambda r: r["device"].get("new"), "offline": lambda r: not r["device"].get("online"),
             "suspect": lambda r: r["suspect"]}
@@ -786,8 +793,8 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
                 out += device_action(e, token, row["mac"], "probe", t("Check common ports", "Preveriť bežné porty"))
             out += "</div>"
         if name_token and device.get("online"):
-            out += name_form(t, e, name_token, row["ip"], typed)
-        out += ('<p><a href="' + e("./?" + urlencode({"av": "all", "ap": "all", "aq": row["ip"]}) + "#history") + '">'
+            out += name_form(t, e, name_token, row["ip"], typed, row["mac"])
+        out += ('<p><a href="' + e("./?" + urlencode({"av": "all", "ap": "all", "aq": row["mac"] if followed else row["ip"]}) + "#history") + '">'
                 + t("Show its alerts", "Zobraziť jeho incidenty") + '</a> · <a href="' + e(link()) + '">' + t("Close", "Zavrieť") + "</a></p></div>")
     for row in rows:
         if row["mac"] != checked or not row["probed"]:
@@ -812,7 +819,7 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
         if token and row["device"].get("online"):
             out += '<div class="actions">' + decisions(t, e, token, row) + "</div>"
         if name_token and row["device"].get("online"):
-            out += name_form(t, e, name_token, row["ip"], typed)
+            out += name_form(t, e, name_token, row["ip"], typed, row["mac"])
         out += '<p><a href="' + e(link()) + '">' + t("Close the result", "Zavrieť výsledok") + "</a></p></div>"
     needle = search.strip().lower()
     if needle:  # before counting, so that every number matches what the list shows
@@ -855,8 +862,8 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
             title = (row["hint"] if row["unknown"] else "") or t("Unknown device", "Neznáme zariadenie")
         shown_kind = "" if row["kind"] == title or (row["hint"] and (row["name"] or row["hint"] == title)) else row["kind"]
         about = " · ".join(x for x in (shown_kind, row["maker"]) if x) or "—"
-        source = (t("Recognised from the network", "Rozpoznané zo siete") if device.get("kind") in FIXED_KINDS and not (typed.get(row["ip"]) or device.get("known"))
-                  else t("Your name", "Tvoj názov") if typed.get(row["ip"]) and device.get("online")
+        source = (t("Recognised from the network", "Rozpoznané zo siete") if device.get("kind") in FIXED_KINDS and not (row["mine"] or device.get("known"))
+                  else t("Your name", "Tvoj názov") if row["mine"]
                   else t("Known from Home Assistant", "Známe z Home Assistantu") if device.get("known")
                   else t("The name the device uses in your network", "Názov, ktorý zariadenie hlási v sieti") if row["host"]
                   else t("Not in Home Assistant", "Nie je v Home Assistante"))
@@ -873,7 +880,7 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
             facts.append((t("Open ports", "Otvorené porty"),
                           (listed or t("none of the common ones", "žiadny z bežných")) + " (" + when(row["probed"].get("at")) + ")"))
         body = "<table>" + "".join("<tr><th>" + e(k) + "</th><td>" + e(v or "—") + "</td></tr>" for k, v in facts) + "</table>"
-        body += ('<p><a href="' + e("./?" + urlencode({"av": "all", "ap": "all", "aq": row["ip"]}) + "#history") + '">'
+        body += ('<p><a href="' + e("./?" + urlencode({"av": "all", "ap": "all", "aq": row["mac"] if followed else row["ip"]}) + "#history") + '">'
                  + t("Show its alerts", "Zobraziť jeho incidenty") + "</a></p>")
         if token and (device.get("online") or row["suspect"]):
             body += '<div class="actions">'
@@ -883,7 +890,7 @@ def render(t, e, root, params=("all", ""), token="", typed=None, message="", nam
                 body += device_action(e, token, row["mac"], "probe", t("Check common ports", "Preveriť bežné porty"))
             body += "</div>"
         if name_token and device.get("online"):
-            body += name_form(t, e, name_token, row["ip"], typed)
+            body += name_form(t, e, name_token, row["ip"], typed, row["mac"])
         target = "device-" + str(index)
         badge = ('<span class="level suspect">● ' + t("Suspicious", "Podozrivé") + "</span>" if row["suspect"]
                  else '<span class="level new">● ' + t("New", "Nové") + "</span>" if device.get("new")

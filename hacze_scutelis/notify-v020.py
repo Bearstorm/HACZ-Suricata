@@ -67,7 +67,7 @@ def enable(root, on, language):
                   "last": _newest(root) if on else None, "sent": {}})
 
 
-def check(root, announce, names=None, now=None, link=None):
+def check(root, announce, names=None, now=None, link=None, people=None):
     """Announce what arrived since the last call. Returns the number of announced groups.
 
     link turns a place in the app into its address in Home Assistant, or None when that is not known."""
@@ -98,14 +98,19 @@ def check(root, announce, names=None, now=None, link=None):
     sent = {k: v for k, v in state.get("sent", {}).items() if type(v) is int and now - v < REPEAT_AFTER}
     hidden = {(r["sid"], r.get("source")) for r in view["read_hidden"](root)}
     passed_on = view["forwarded"]([(r[0], r[5], r[2], r[3], r[4]) for r in before + rows if view["is_lookup"](r[1])])
+    book = view["addresses"]["History"](root)
     fresh = {}
     for row, signature, sid, source, destination, stamp in rows:
         if row in passed_on:  # announced as the device that asked, not as the DNS server repeating it
             continue
-        key = "%s|%s|%s" % (sid, source, destination)
-        if key in sent or (sid, None) in hidden or (sid, source) in hidden:
+        moment = view["_stamp"](stamp)
+        moment = moment.timestamp() if moment else now
+        who = book.who(source, moment), book.who(destination, moment)
+        subject = view["subject_of"](source, who[0])
+        key = "%s|%s|%s" % (sid, subject, destination)
+        if key in sent or (sid, None) in hidden or (sid, subject) in hidden:
             continue
-        fresh[key] = (signature, sid, source, destination, stamp)
+        fresh[key] = (signature, sid, source, destination, stamp, who)
     for key in fresh:
         sent[key] = now
     state["sent"] = dict(sorted(sent.items(), key=lambda item: item[1])[-MAX_REMEMBERED:])
@@ -118,7 +123,12 @@ def check(root, announce, names=None, now=None, link=None):
         return re.sub(r"[\[\]()<>`*_#|!\\]", " ", str(value or "")).strip()
 
     known = names([ip for item in fresh.values() for ip in item[2:4]]) if names else {}
-    device = lambda ip: plain(known[ip]) + " " + ip if ip in known else str(ip or "—")
+    others = people() if people else {}
+
+    def device(ip, who):
+        name = None if who == view["UNKNOWN"] else (known.get(ip) if who is None or who == book.current(ip) else None) or others.get(who)
+        return plain(name) + " " + ip if name else str(ip or "—")
+
     def place(sid, source, destination):
         parts = []
         for value in (source, destination):
@@ -129,13 +139,13 @@ def check(root, announce, names=None, now=None, link=None):
         return link("/alert/%d/%s/%s" % (sid, *parts)) if link and type(sid) is int and "%" not in "".join(parts) else None
 
     lines, events, linked = [], [], False
-    for signature, sid, source, destination, stamp in fresh.values():
+    for signature, sid, source, destination, stamp, who in fresh.values():
         explained = view["explain"](signature)
         title = (explained[0][1 if slovak else 0] if explained else None) or plain(signature)
         url = place(sid, source, destination)
         linked = linked or bool(url)
         lines.append("- " + dates["day_time"](stamp, slovak, True) + " · " + ("[**" + title + "**](" + url + ")" if url else "**" + title + "**") + " · "
-                     + device(source) + " → " + device(destination))
+                     + device(source, who[0]) + " → " + device(destination, who[1]))
         events.append({"signature": plain(signature), "signature_id": sid, "source": source, "destination": destination,
                        **({"url": url} if url else {})})
     if len(lines) > MAX_LISTED:

@@ -19,8 +19,8 @@ def read(root, severity=None):
     except (sqlite3.Error,OSError):
         return None
 
-def overview(root, now=None, limit=50000):
-    """Last 24 hours from the newest rows only: hourly counts and top sources."""
+def overview(root, now=None, limit=50000, who=None):
+    """Last 24 hours from the newest rows only: hourly counts and top sources as ((address, device), count)."""
     path=Path(root)/"events/events.sqlite"
     if not path.is_file():
         return None
@@ -46,7 +46,7 @@ def overview(root, now=None, limit=50000):
                 if severity==1:
                     high[index]+=1
                 if source:
-                    sources[source]+=1
+                    sources[source,who(source,now.timestamp()-age) if who else None]+=1
         finally:
             db.close()
     except (sqlite3.Error,OSError):

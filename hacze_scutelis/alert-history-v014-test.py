@@ -30,6 +30,6 @@ with tempfile.TemporaryDirectory() as d:
         db.executemany("INSERT INTO alerts VALUES (?,?,?,?,?,?,?)",[(str(i),s,1,"test",i,"192.0.2.1","192.0.2.2") for i,s in enumerate(stamps)])
     result=overview(root,now)
     assert sum(result["hours"])==2 and sum(result["high"])==2 and result["hours"][23]==1 and result["hours"][12]==1
-    assert result["sources"]==[("192.0.2.1",2)] and not result["truncated"]
+    assert result["sources"]==[(("192.0.2.1",None),2)] and not result["truncated"]
     assert overview(root,now,limit=2)["truncated"]
 print("HACZE_SCUTELIS_ALERT_OVERVIEW_TEST_PASSED")

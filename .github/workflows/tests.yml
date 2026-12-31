@@ -70,6 +70,8 @@ jobs:
         run: python3 notify-v020-test.py
       - name: Home Assistant socket tests
         run: python3 home-socket-v020-test.py
+      - name: Address history tests
+        run: python3 addresses-v020-test.py
       - name: IPS page language tests
         run: python3 localize-v020-test.py
       - name: Capture metrics tests

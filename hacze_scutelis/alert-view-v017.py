@@ -12,6 +12,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 dates = runpy.run_path(str(Path(__file__).with_name("dates-v020.py")))
+addresses = runpy.run_path(str(Path(__file__).with_name("addresses-v020.py")))
+UNKNOWN = addresses["UNKNOWN"]
 
 WINDOW = 200000
 SHOWN = 100
@@ -22,7 +24,35 @@ PERIODS = {"1h": 1, "24h": 24, "7d": 168, "all": None}
 
 # (needles that must all occur in the lowercased signature, title, what, worry, action)
 # Each text is (English, Slovak). Order matters: the first match wins.
-KNOWN = (
+# Endings that ordinary services use every day. A question for one of them says nothing by itself.
+ROUTINE_ENDINGS = (".cc", ".to", ".biz")
+ROUTINE = re.compile(r"et (dns|info observed dns) query (for|to) (" + "|".join(re.escape(x) for x in ROUTINE_ENDINGS) + r") tld\Z")
+
+KNOWN = tuple(
+    ((ending + " tld",), ("Question for an address ending in " + ending, "Dopyt na adresu s koncovkou " + ending),
+     ("A device asked for the address of a website or service with this ending.", "Zariadenie sa pýtalo na adresu stránky alebo služby s touto koncovkou."),
+     ("Usually not. Ordinary services use it, for example the clouds of smart devices, but so do fraudsters.",
+      "Zvyčajne nie. Používajú ju bežné služby, napríklad cloudy inteligentných zariadení, ale aj podvodníci."),
+     ("Nothing, unless you do not know the device or it asks unusually often. Your DNS server shows the full name.",
+      "Nič, ak to zariadenie poznáš a nepýta sa nezvyčajne často. Celý názov uvidíš vo svojom DNS serveri."))
+    for ending in ROUTINE_ENDINGS) + (
+    (("dns query", ".top domain"), ("Question for an address ending in .top", "Dopyt na adresu s koncovkou .top"),
+     ("A device asked for the address of a website or service with this ending.", "Zariadenie sa pýtalo na adresu stránky alebo služby s touto koncovkou."),
+     ("Not by itself. Fraudsters like this ending, but advertising and some ordinary services use it too.",
+      "Samo osebe nie. Podvodníci majú túto koncovku radi, používa ju však aj reklama a niektoré bežné služby."),
+     ("Look up the full name in your DNS server. If you do not know it, block it there.",
+      "Pozri si celý názov vo svojom DNS serveri. Ak ho nepoznáš, zablokuj ho tam.")),
+    (("dynamic_dns",), ("Question for a dynamic DNS service", "Dopyt na službu dynamického DNS"),
+     ("A device asked for an address that follows a changing home connection, for example no-ip.",
+      "Zariadenie sa pýtalo na adresu, ktorá sleduje meniace sa domáce pripojenie, napríklad no-ip."),
+     ("Fine if you or the device use it for remote access. Malware uses such addresses too.",
+      "V poriadku, ak ju ty alebo zariadenie používate na vzdialený prístup. Takéto adresy však používa aj škodlivý softvér."),
+     ("Check the remote access settings of that device. If nobody set it up, look closer.",
+      "Skontroluj na zariadení nastavenie vzdialeného prístupu. Ak ho nikto nenastavil, pozri sa na to bližšie.")),
+    (("openai api domain",), ("Question for the OpenAI service", "Dopyt na službu OpenAI"),
+     ("A device asked for the address of the OpenAI artificial intelligence service.", "Zariadenie sa pýtalo na adresu služby umelej inteligencie OpenAI."),
+     ("No, if you use an assistant or an app with this service.", "Nie, ak používaš asistenta alebo aplikáciu s touto službou."),
+     ("Check it only if nothing in your home should use it.", "Prever to, iba ak by ju u teba doma nemalo používať nič.")),
     (("passwd", "cleartext"), ("Password sent without encryption", "Heslo poslané bez šifrovania"),
      ("A device sent a password in readable form.", "Zariadenie poslalo heslo v čitateľnej podobe."),
      ("Anyone listening on your network could read it.", "Kto odpočúva tvoju sieť, môže ho prečítať."),
@@ -126,6 +156,11 @@ def explain(signature):
     return None
 
 
+def level_of(severity, signature):
+    """The level shown to people; the recorded one stays as it is. High severity is never lowered."""
+    return 3 if severity == 2 and ROUTINE.match((signature or "").strip().lower()) else severity
+
+
 def is_lookup(signature):
     """True for rules about name lookups, which a DNS server at home repeats under its own address."""
     known = explain(signature)
@@ -174,7 +209,29 @@ def _at_home(value):
         return False
 
 
-def _merge_forwarded(db, start, rows):
+def _holders(book, begins):
+    """A function (address, time of an alert) -> who had the address then, and whether that changes in the list."""
+    parts, last = {}, [None, 0]
+    for ip in book.data:
+        starts, holders = book.segments(ip)
+        skip = max(0, bisect.bisect_right(starts, begins) - 1)  # nothing older can be in the list
+        parts[ip] = starts[skip + 1:], holders[skip:]
+
+    def holder(ip, when):
+        found = parts.get(ip)
+        if not found:
+            return None
+        if not found[0]:
+            return found[1][0]
+        if when != last[0]:
+            stamp = _stamp(when)
+            last[:] = when, stamp.timestamp() if stamp else 0
+        return found[1][bisect.bisect_right(found[0], last[1])]
+
+    return holder, any(starts for starts, _ in parts.values())
+
+
+def _merge_forwarded(db, start, rows, holder):
     """Count passed-on lookups with the device that asked. Returns (rows, details by group)."""
     lookups = sorted({r[5] for r in rows if type(r[5]) is int and is_lookup(r[4])})[:200]
     if not lookups:
@@ -187,13 +244,13 @@ def _merge_forwarded(db, start, rows):
     moved, passed = {}, {}
     for child, parent in forwarded(single).items():
         row = by_id[child]
-        away, home = (row[2], row[3], row[4], row[5]), (parent[2], parent[3], parent[4], parent[5])
+        away, home = (tuple(r[2:6]) + (holder(r[3], r[1]), holder(r[4], r[1])) for r in (row, parent))
         moved[away] = moved.get(away, 0) + 1
         where = passed.setdefault(home, {})
         where[row[4]] = where.get(row[4], 0) + 1
     result = []
     for r in rows:
-        key = (r[5], r[6], r[7], r[3])
+        key = (r[5], r[6], r[7], r[3], r[8], r[9])
         count = r[1] - moved.get(key, 0) + sum(passed.get(key, {}).values())
         # A server in the middle keeps nothing of its own; its lookups are counted with the device that asked.
         if count > 0:
@@ -210,8 +267,17 @@ def read_hidden(root):
         return []
 
 
+def bind_hidden(root, ip, mac):
+    """Entries made for an address, before its device was known, also follow that device."""
+    rows = read_hidden(root)
+    have = {(r["sid"], r.get("source")) for r in rows}
+    for row in rows:
+        if row.get("source") == ip and (row["sid"], mac) not in have:
+            change_hidden(root, "hide", row["sid"], mac)
+
+
 def change_hidden(root, action, sid, source):
-    """Add or remove one hidden entry. source None means every device."""
+    """Add or remove one hidden entry. source: hardware address, else an address nobody is known for, None for every device."""
     if action not in ("hide", "show") or type(sid) is not int or not 0 <= sid < 2**32:
         raise ValueError("invalid change")
     if source is not None and not 0 < len(source) <= 64:
@@ -274,7 +340,12 @@ def _first_row(db, cutoff):
     return low
 
 
-def query(root, view="important", search="", period="24h", now=None, window=WINDOW, resolve=None):
+def subject_of(source, who):
+    """What a decision about one device is remembered for."""
+    return who if who and who != UNKNOWN else source
+
+
+def query(root, view="important", search="", period="24h", now=None, window=WINDOW, resolve=None, people=None):
     path = Path(root) / "events/events.sqlite"
     if not path.is_file():
         return None
@@ -288,12 +359,19 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
             newest = db.execute("SELECT max(rowid) FROM alerts").fetchone()[0] or 0
             truncated = newest - window + 1 > max(start, 1)
             start = max(start, newest - window + 1)
+            book = addresses["History"](root)
+            holder, changing = _holders(book, 0 if hours is None else (now - timedelta(hours=hours)).timestamp())
+            if changing:
+                db.create_function("holder", 2, holder, deterministic=True)
             # With a single max() SQLite takes the other columns from that newest row.
             rows = db.execute(
                 "SELECT max(rowid),count(*),timestamp,severity,substr(signature,1,512),signature_id,"
-                "substr(source_ip,1,64),substr(destination_ip,1,64) FROM alerts WHERE rowid>=? "
-                "GROUP BY signature_id,source_ip,destination_ip,severity ORDER BY 1 DESC", (start,)).fetchall()
-            rows, passed = _merge_forwarded(db, start, rows)
+                "substr(source_ip,1,64),substr(destination_ip,1,64)" + (",holder(source_ip,timestamp) AS a,holder(destination_ip,timestamp) AS b" if changing else "")
+                + " FROM alerts WHERE rowid>=? GROUP BY signature_id,source_ip,destination_ip,severity" + (",a,b" if changing else "")
+                + " ORDER BY 1 DESC", (start,)).fetchall()
+            if not changing:
+                rows = [tuple(r) + (holder(r[6], r[2]), holder(r[7], r[2])) for r in rows]
+            rows, passed = _merge_forwarded(db, start, rows, holder)
             try:
                 requests = {tuple(r[:3]): r[3:] for r in db.execute(
                     "SELECT signature_id,source_ip,destination_ip,substr(host,1,100),substr(method,1,10),"
@@ -311,21 +389,37 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
         address = ipaddress.ip_address(needle)
     except ValueError:
         address = None
-    found = []
+    found, described = [], set()
+    device = search.strip().lower() if addresses["MAC"].match(needle) else None
+    known_people = people() if people else {}
+
+    def label(ip, who):
+        """Name of the device behind an address at that time; None when only the address is certain."""
+        if not ip or who == UNKNOWN:
+            return None
+        return (names_by_ip.get(ip) if who is None or who == book.current(ip) else None) or known_people.get(who)
+
     # Newest groups first, so the lookup budget goes to what is shown.
     names_by_ip = resolve([v for row in rows for v in (row[6], row[7])]) if resolve else {}
-    for _, count, stamp, severity, signature, sid, source, destination in rows:
-        onward = passed.get((sid, source, destination, severity), {})
-        if address:
+    for _, count, stamp, severity, signature, sid, source, destination, *who in rows:
+        onward = passed.get((sid, source, destination, severity, *who), {})
+        labels = label(source, who[0]), label(destination, who[1])
+        severity = level_of(severity, signature)
+        latest = (sid, source, destination) not in described  # the stored example belongs to the newest one
+        described.add((sid, source, destination))
+        if device:
+            if device not in who:
+                continue
+        elif address:
             if str(address) not in (source, destination, *onward):
                 continue
         elif needle:
             known = explain(signature)
             titles = " ".join(x for x in known[0] if x) if known else ""
             if needle not in " ".join(str(v) for v in (signature, titles, sid, source, destination,
-                                                        names_by_ip.get(source), names_by_ip.get(destination))).lower():
+                                                        *(x or "" for x in labels))).lower():
                 continue
-        scope = "all" if (sid, None) in hidden else "device" if (sid, source) in hidden else None
+        scope = "all" if (sid, None) in hidden else "device" if (sid, subject_of(source, who[0])) in hidden else None
         if scope:
             names = ("hidden",)
         else:
@@ -335,9 +429,9 @@ def query(root, view="important", search="", period="24h", now=None, window=WIND
         if view in names:
             found.append({"count": count, "timestamp": stamp, "severity": severity, "signature": signature,
                           "sid": sid, "source": source, "destination": destination, "scope": scope, "onward": onward,
-                          "request": requests.get((sid, source or "", destination or ""))})
-    return {"groups": found[:SHOWN], "more": max(0, len(found) - SHOWN), "counts": counts, "truncated": truncated,
-            "names": names_by_ip}
+                          "who": tuple(who), "labels": labels,
+                          "request": requests.get((sid, source or "", destination or "")) if latest else None})
+    return {"groups": found[:SHOWN], "more": max(0, len(found) - SHOWN), "counts": counts, "truncated": truncated}
 
 
 def parse_params(fields):
@@ -365,10 +459,10 @@ def _address(value):
         return False
 
 
-def render(t, e, number, root, params=("important", "", "24h"), token="", resolve=None, nameable=None, notify=None, saved=False, test_form=None):
+def render(t, e, number, root, params=("important", "", "24h"), token="", resolve=None, nameable=None, notify=None, saved=False, test_form=None, people=None):
     view, search, period = params[:3]
     opened = params[3] if len(params) > 3 else None
-    data = query(root, view, search, period, resolve=resolve)
+    data = query(root, view, search, period, resolve=resolve, people=people)
 
     def link(**changes):
         values = {"av": view, "ap": period, "aq": search}
@@ -429,16 +523,17 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
         when = dates["day_time"](group["timestamp"], bool(pick), True)
         source, destination = group["source"], group["destination"]
 
-        names_by_ip = data["names"]
+        # (address, who had it then, name) of both ends
+        ends = tuple(zip((source, destination), group["who"], group["labels"]))
 
-        def device(value):
-            return names_by_ip.get(value) or value or "—"
+        def device(end):
+            return end[2] or end[0] or "—"
 
-        def ip(value):
-            if not value:
+        def ip(end):
+            if not end[0]:
                 return "—"
-            text = names_by_ip[value] + " (" + value + ")" if value in names_by_ip else value
-            return '<a href="' + e(link(aq=value)) + '">' + e(text) + "</a>"
+            text = end[2] + " (" + end[0] + ")" if end[2] else end[0]
+            return '<a href="' + e(link(aq=subject_of(end[0], end[1]))) + '">' + e(text) + "</a>"
 
         body = ""
         if known:
@@ -462,13 +557,20 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
                                                   "Posledný príklad. Heslá a tokeny sa neukladajú.") + "</span></p>")
         if group["onward"]:
             total = sum(group["onward"].values())
-            body += ("<p>" + e(device(destination)) + " " + t("is your DNS server and passed the question on to: ", "je tvoj DNS server a otázku poslal ďalej na: ")
+            body += ("<p>" + e(device(ends[1])) + " " + t("is your DNS server and passed the question on to: ", "je tvoj DNS server a otázku poslal ďalej na: ")
                      + e(", ".join(sorted(group["onward"]))) + '.<br><span class="muted">'
                      + t("Records: ", "Záznamy: ") + number(group["count"]) + " = " + number(group["count"] - total)
                      + t(" from this device + ", " od tohto zariadenia + ") + number(total) + t(" passed on", " preposlaných") + ".</span></p>")
-        body += ("<p>" + t("Source", "Zdroj") + ": " + ip(source) + " · " + t("Destination", "Cieľ") + ": " + ip(destination)
+        body += ("<p>" + t("Source", "Zdroj") + ": " + ip(ends[0]) + " · " + t("Destination", "Cieľ") + ": " + ip(ends[1])
                  + "<br><span class=\"muted\">" + e(group["signature"]) + " · SID " + e(group["sid"]) + "</span></p>")
+        lost = [address for address, who, _ in ends if who == UNKNOWN]
+        if lost:
+            body += ('<p class="muted">' + t("It is not known which device had this address at that time: ",
+                                             "Nevedno, ktoré zariadenie malo vtedy túto adresu: ") + e(", ".join(dict.fromkeys(lost))) + "</p>")
         sid = group["sid"]
+        subject = subject_of(source, ends[0][1])
+        this_one = (t("Hide the old records of this address", "Skryť staré záznamy tejto adresy") if ends[0][1] == UNKNOWN
+                    else t("Hide for this device", "Skryť pre toto zariadenie"))
         if token and type(sid) is int:
             form_used = True
 
@@ -476,41 +578,41 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
                 return '<button type="submit" form="alert-form" name="' + name + '" value="' + e(value) + '">' + text + "</button> "
 
             if view == "hidden":
-                key = str(sid) + "|" + (source if group["scope"] == "device" and source else "")
+                key = str(sid) + "|" + (subject if group["scope"] == "device" and subject else "")
                 body += button("show", key, t("Show again", "Zobraziť znova"))
             else:
                 if group["severity"] == 1:
                     # High severity: one device at a time and only after a deliberate tick.
                     if source:
-                        key = str(sid) + "|" + source
+                        key = str(sid) + "|" + subject
                         body += ('<label><input type="checkbox" form="alert-form" name="confirm" value="' + e(key) + '"> '
                                  + t("I checked this and want to hide it", "Preverené, chcem to skryť") + "</label>"
-                                 + button("hide", key, t("Hide for this device", "Skryť pre toto zariadenie")))
+                                 + button("hide", key, this_one))
                 else:
                     if source:
-                        body += button("hide", str(sid) + "|" + source, t("Hide for this device", "Skryť pre toto zariadenie"))
+                        body += button("hide", str(sid) + "|" + subject, this_one)
                     body += button("hide", str(sid) + "|", t("Hide for all devices", "Skryť pre všetky"))
         if token and nameable:
-            for address in dict.fromkeys((source, destination)):
-                if address and nameable(address) == address:
+            for address, who, called in dict.fromkeys(ends):
+                if address and nameable(address) == address and who != UNKNOWN:
                     body += ('<form class="rename" method="post" action="./names">'
                              '<input type="hidden" name="alert_token" value="' + e(token) + '">'
                              '<input type="hidden" name="av" value="' + e(view) + '"><input type="hidden" name="ap" value="' + e(period) + '">'
-                             '<input type="hidden" name="aq" value="' + e(search) + '"><input type="hidden" name="ip" value="' + e(address) + '">'
-                             '<input type="text" name="label" maxlength="40" value="' + e(names_by_ip.get(address, "")) + '" placeholder="'
+                             '<input type="hidden" name="aq" value="' + e(search) + '"><input type="hidden" name="ip" value="' + e(subject_of(address, who)) + '">'
+                             '<input type="text" name="label" maxlength="40" value="' + e(called or "") + '" placeholder="'
                              + t("Name for ", "Názov pre ") + e(address) + '" aria-label="' + t("Name for ", "Názov pre ") + e(address) + '">'
                              '<button type="submit">' + t("Save name", "Uložiť názov") + "</button></form>")
         if opened == (sid, source or "", destination or ""):
-            address = next((v for v in (source, destination) if v and nameable and nameable(v) == v), "")
+            address, holder = next(((v, who) for v, who, _ in ends if v and who != UNKNOWN and nameable and nameable(v) == v), ("", None))
             card = ('<div class="result" role="status"><b>' + e(title) + "</b> <span class=\"muted\">" + e(when) + " · " + number(group["count"]) + "×</span>"
-                    + body + "<p>" + ('<a href="' + e("./?" + urlencode({"dv": "all", "dq": address}) + "#devices") + '">'
+                    + body + "<p>" + ('<a href="' + e("./?" + urlencode({"dv": "all", "do": holder} if holder else {"dv": "all", "dq": address}) + "#devices") + '">'
                                       + t("Show the device", "Zobraziť zariadenie") + "</a> · " if address else "")
                     + '<a href="' + e(link()) + '">' + t("Close", "Zavrieť") + "</a></p></div>")
         # A popover closes on a click anywhere outside it or with Esc, without scripts.
         target = "alert-" + str(index)
         out += ('<button type="button" class="alert ' + level + '" popovertarget="' + target + '"><span class="when">' + e(when)
                 + '</span><span class="level">● ' + label + '</span><span class="title">' + e(title) + '</span><span class="who">'
-                + e(device(source)) + " → " + e(device(destination)) + '</span><b class="count">' + number(group["count"]) + "×</b></button>"
+                + e(device(ends[0])) + " → " + e(device(ends[1])) + '</span><b class="count">' + number(group["count"]) + "×</b></button>"
                 + '<div class="detail" id="' + target + '" popover><div class="head"><strong>' + e(title) + '</strong>'
                 + '<button type="button" popovertarget="' + target + '" popovertargetaction="hide" aria-label="' + t("Close", "Zavrieť")
                 + '">✕</button></div>' + body + "</div>")
