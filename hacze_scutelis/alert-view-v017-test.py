@@ -132,6 +132,9 @@ with tempfile.TemporaryDirectory() as d:
         code, page, _ = request("/?av=all&ap=all")
         assert code == 200 and "<script>old" not in page and page.count("<script>") == 1 and "&lt;script&gt;old" in page
         assert "Password sent without encryption" in page and 'id="alert-form"' in page
+        contact = page[page.index('id="contact-card"'):page.index("info@scutelis.com")]
+        released = re.search(r'version: "([0-9.]+)"', here.with_name("config.yaml").read_text())
+        assert "Version</small>" + web["VERSION"] + "</p>" in contact and (not released or released.group(1) == web["VERSION"])
         token = re.search(r'name="alert_token" value="([a-f0-9]{64})"', page).group(1)
         other = request("/?av=all", identity={**admin, "X-Remote-User-Groups": "system-users"})[1]
         assert "alert_token" not in other and 'name="hide"' not in other

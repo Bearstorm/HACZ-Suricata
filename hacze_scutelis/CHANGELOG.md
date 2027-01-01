@@ -1,5 +1,11 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.21.1 · Unreleased / Nevydané
+
+- The information window under the logo shows the version of the app and uses one language.
+
+- Informačné okno pod logom ukazuje verziu aplikácie a používa jeden jazyk.
+
 ## 0.21.0 · Unreleased / Nevydané
 
 - Alerts about name lookups show the full name the device asked for, in the list, in the detail and in the notification about a high severity alert. The name can be searched. Alerts recorded before this update do not have it.
