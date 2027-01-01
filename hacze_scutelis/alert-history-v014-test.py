@@ -32,4 +32,8 @@ with tempfile.TemporaryDirectory() as d:
     assert sum(result["hours"])==2 and sum(result["high"])==2 and result["hours"][23]==1 and result["hours"][12]==1
     assert result["sources"]==[(("192.0.2.1",None),2)] and not result["truncated"]
     assert overview(root,now,limit=2)["truncated"]
+    with sqlite3.connect(root/"events/events.sqlite") as db:
+        db.executemany("INSERT INTO alerts VALUES (?,?,?,?,?,?,?)",[("t%d"%i,stamps[1],3,"SURICATA UDPv4 invalid checksum",9,"192.0.2.7","192.0.2.2") for i in range(5)])
+    result=overview(root,now)
+    assert sum(result["hours"])==7 and result["sources"]==[(("192.0.2.1",None),2)]
 print("HACZE_SCUTELIS_ALERT_OVERVIEW_TEST_PASSED")

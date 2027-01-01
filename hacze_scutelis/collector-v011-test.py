@@ -43,3 +43,11 @@ with __import__("tempfile").TemporaryDirectory() as d:
     assert db.execute("SELECT signature_id,host,path FROM alert_context").fetchall() == [(7, "cam", "/a?\u2026")]
     db.close()
 print("HACZE SCUTELIS REQUEST CONTEXT TEST PASSED")
+
+# The name a device asked for, in the formats of Suricata 7 and 8.
+name = scrub["dns_name"]
+assert name({"query": [{"rrname": "Api.Example.CC."}]}) == name({"queries": [{"rrname": "api.example.cc"}]}) == name({"query": {"rrname": "api.example.cc"}}) == "api.example.cc"
+assert name(None) is name([]) is name({"query": "x"}) is name({"query": [{"rrname": 5}]}) is name({"query": [{"rrname": "."}]}) is None
+assert len(name({"query": [{"rrname": "a" * 300 + ".example.cc"}]})) == 100 and name({"query": [{"rrname": "a" * 300 + ".example.cc"}]}).endswith("a.example.cc")
+assert name({"query": [{"rrname": "a\n\x1b.cc"}]}) == "a.cc"
+print("HACZE SCUTELIS DNS NAME TEST PASSED")

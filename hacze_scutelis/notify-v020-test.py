@@ -48,6 +48,15 @@ with tempfile.TemporaryDirectory() as d:
     add(root, [(1, "ET TROJAN x", 9)])
     notify["check"](root, say)
     assert "High severity alert" in told[-1][0] and "Dec 29, 10:05 PM" in told[-1][0]
+    # The name a device asked for is shown as code, never as a link or as markup.
+    db = sqlite3.connect(root / "events/events.sqlite")
+    db.execute("CREATE TABLE alert_names (alert INTEGER PRIMARY KEY,name TEXT NOT NULL)")
+    row = db.execute("INSERT INTO alerts VALUES ('named','2026-12-29T22:05:00',1,'ET TEST DNS Lookup',12,'192.168.50.4','192.168.50.8')").lastrowid
+    db.execute("INSERT INTO alert_names VALUES (?,?)", (row, "www.exa`[m](ple.cc"))
+    db.commit()
+    db.close()
+    assert notify["check"](root, say) == 1
+    assert "`www.exa  m  ple.cc`" in told[-1][0] and told[-1][1][0]["name"] == "www.exa`[m](ple.cc", told[-1]
     # Links lead to the alert itself, and a lookup passed on by a DNS server is one item.
     def raw(rows):
         db = sqlite3.connect(root / "events/events.sqlite")

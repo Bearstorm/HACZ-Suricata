@@ -20,7 +20,9 @@ def read(root, severity=None):
         return None
 
 def overview(root, now=None, limit=50000, who=None):
-    """Last 24 hours from the newest rows only: hourly counts and top sources as ((address, device), count)."""
+    """Last 24 hours from the newest rows only: hourly counts and top sources as ((address, device), count).
+
+    Technical remarks of the engine are in the hourly counts but do not make a device a top source."""
     path=Path(root)/"events/events.sqlite"
     if not path.is_file():
         return None
@@ -33,7 +35,7 @@ def overview(root, now=None, limit=50000, who=None):
         db=sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=0.5)
         try:
             db.execute("PRAGMA query_only=ON")
-            for stamp,severity,source in db.execute("SELECT timestamp,severity,substr(source_ip,1,64) FROM alerts ORDER BY rowid DESC LIMIT ?",(limit,)):
+            for stamp,severity,source,technical in db.execute("SELECT timestamp,severity,substr(source_ip,1,64),severity=3 AND signature LIKE 'SURICATA %' FROM alerts ORDER BY rowid DESC LIMIT ?",(limit,)):
                 seen+=1
                 try:
                     age=(now-datetime.fromisoformat(stamp)).total_seconds()
@@ -45,7 +47,7 @@ def overview(root, now=None, limit=50000, who=None):
                 hours[index]+=1
                 if severity==1:
                     high[index]+=1
-                if source:
+                if source and not technical:
                     sources[source,who(source,now.timestamp()-age) if who else None]+=1
         finally:
             db.close()

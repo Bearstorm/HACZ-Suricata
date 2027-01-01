@@ -90,6 +90,10 @@ def check(root, announce, names=None, now=None, link=None, people=None):
             before = db.execute(  # the question may have been stored just before the previous check
                 "SELECT rowid,substr(signature,1,300),signature_id,substr(source_ip,1,64),substr(destination_ip,1,64),timestamp "
                 "FROM alerts WHERE rowid>? AND rowid<=? AND severity=1", (last - 1000, last)).fetchall() if rows else []
+            try:
+                asked = dict(db.execute("SELECT alert,name FROM alert_names WHERE alert>=? AND alert<=?", (rows[0][0], rows[-1][0]))) if rows else {}
+            except sqlite3.OperationalError:  # recorded by an older version
+                asked = {}
         finally:
             db.close()
     except (sqlite3.Error, OSError):
@@ -110,7 +114,7 @@ def check(root, announce, names=None, now=None, link=None, people=None):
         key = "%s|%s|%s" % (sid, subject, destination)
         if key in sent or (sid, None) in hidden or (sid, subject) in hidden:
             continue
-        fresh[key] = (signature, sid, source, destination, stamp, who)
+        fresh[key] = (signature, sid, source, destination, stamp, who, asked.get(row))
     for key in fresh:
         sent[key] = now
     state["sent"] = dict(sorted(sent.items(), key=lambda item: item[1])[-MAX_REMEMBERED:])
@@ -139,15 +143,16 @@ def check(root, announce, names=None, now=None, link=None, people=None):
         return link("/alert/%d/%s/%s" % (sid, *parts)) if link and type(sid) is int and "%" not in "".join(parts) else None
 
     lines, events, linked = [], [], False
-    for signature, sid, source, destination, stamp, who in fresh.values():
+    for signature, sid, source, destination, stamp, who, name in fresh.values():
         explained = view["explain"](signature)
         title = (explained[0][1 if slovak else 0] if explained else None) or plain(signature)
         url = place(sid, source, destination)
         linked = linked or bool(url)
-        lines.append("- " + dates["day_time"](stamp, slovak, True) + " · " + ("[**" + title + "**](" + url + ")" if url else "**" + title + "**") + " · "
+        lines.append("- " + dates["day_time"](stamp, slovak, True) + " · " + ("[**" + title + "**](" + url + ")" if url else "**" + title + "**")
+                     + (" · `" + re.sub(r"[^\w.…-]", " ", name) + "`" if name else "") + " · "  # as code, so it never becomes a link
                      + device(source, who[0]) + " → " + device(destination, who[1]))
         events.append({"signature": plain(signature), "signature_id": sid, "source": source, "destination": destination,
-                       **({"url": url} if url else {})})
+                       **({"name": name} if name else {}), **({"url": url} if url else {})})
     if len(lines) > MAX_LISTED:
         lines = lines[:MAX_LISTED] + ["- … +" + str(len(fresh) - MAX_LISTED)]
     message = (("Závažný incident v tvojej sieti:" if slovak else "High severity alert in your network:")

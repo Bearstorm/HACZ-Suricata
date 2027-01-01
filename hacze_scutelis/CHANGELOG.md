@@ -1,5 +1,15 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.21.0 · Unreleased / Nevydané
+
+- Alerts about name lookups show the full name the device asked for, in the list, in the detail and in the notification about a high severity alert. The name can be searched. Alerts recorded before this update do not have it.
+- Remarks of the detection engine about packets, for example wrong checksums, have their own Technical group and no longer fill Low. Recorded severity and the sensors do not change.
+- Top sources on the Overview leave technical alerts out, so they show devices that did something.
+
+- Incidenty o dopytoch na meno ukážu celý názov, na ktorý sa zariadenie pýtalo: v zozname, v detaile aj v upozornení na závažný incident. Názov sa dá hľadať. Incidenty zaznamenané pred touto aktualizáciou ho nemajú.
+- Poznámky detekčného programu o paketoch, napríklad chybné kontrolné súčty, majú vlastnú skupinu Technické a už nezapĺňajú Nízku. Zaznamenaná závažnosť ani senzory sa nemenia.
+- Najčastejšie zdroje na Prehľade nerátajú technické incidenty, takže ukazujú zariadenia, ktoré naozaj niečo robili.
+
 ## 0.20.3 · Unreleased / Nevydané
 
 - Alerts, typed names and hidden alerts now belong to the device instead of its IP address. After a router change or a new address, old alerts are no longer shown under the device that has the address today.

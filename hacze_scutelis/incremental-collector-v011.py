@@ -6,6 +6,7 @@ import sqlite3
 import time
 
 MAX_CONTEXT = 5000
+MAX_NAMES = 50000
 # A path segment after one of these is usually a secret.
 SECRET_AFTER = ("webhook", "token", "key", "apikey", "password", "passwd", "secret", "reset", "auth", "session", "share", "invite")
 
@@ -36,6 +37,20 @@ def web_request(http):
         return None
     return (host, clean(http.get("http_method"), 10), path, status if type(status) is int else None, ",".join(marks))
 
+def dns_name(dns):
+    """The name a device asked for, as recorded with the alert; None when there is none."""
+    if not isinstance(dns, dict):
+        return None
+    for field in ("query", "queries", "answer"):
+        found = dns.get(field)
+        for entry in found if isinstance(found, list) else [found]:
+            name = entry.get("rrname") if isinstance(entry, dict) else None
+            if isinstance(name, str):
+                name = "".join(c for c in name if c.isprintable()).strip().rstrip(".").lower()
+                if name:  # the end says who owns the name, so a long one loses its beginning
+                    return name if len(name) <= 100 else "…" + name[-99:]
+    return None
+
 def prepare(db, database_limit):
     db.execute("PRAGMA journal_mode=WAL")
     page_size=db.execute("PRAGMA page_size").fetchone()[0]
@@ -47,6 +62,8 @@ def prepare(db, database_limit):
     db.execute("CREATE TABLE IF NOT EXISTS alerts (event_id TEXT PRIMARY KEY,timestamp TEXT,severity INTEGER,signature TEXT,signature_id INTEGER,source_ip TEXT,destination_ip TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS offsets (device INTEGER,inode INTEGER,pos INTEGER,anchor TEXT,PRIMARY KEY(device,inode))")
     db.execute("CREATE TABLE IF NOT EXISTS alert_context (signature_id INTEGER,source_ip TEXT,destination_ip TEXT,host TEXT,method TEXT,path TEXT,status INTEGER,marks TEXT,PRIMARY KEY(signature_id,source_ip,destination_ip))")
+    # alert is the rowid in alerts, which is never deleted from or vacuumed.
+    db.execute("CREATE TABLE IF NOT EXISTS alert_names (alert INTEGER PRIMARY KEY,name TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY,value INTEGER NOT NULL)")
 
 def initialize(database, database_limit=2*1024**3):
@@ -106,7 +123,10 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
                             if any(not isinstance(v,(str,int,float,type(None))) for v in values):
                                 raise ValueError("invalid field")
                             eid=hashlib.sha256(json.dumps(event,sort_keys=True).encode()).hexdigest()
-                            db.execute("INSERT OR IGNORE INTO alerts VALUES (?,?,?,?,?,?,?)",(eid,*values))
+                            stored=db.execute("INSERT OR IGNORE INTO alerts VALUES (?,?,?,?,?,?,?)",(eid,*values))
+                            asked=dns_name(event.get("dns"))
+                            if asked and stored.rowcount==1:
+                                db.execute("INSERT OR REPLACE INTO alert_names VALUES (?,?)",(stored.lastrowid,asked))
                             request=web_request(event.get("http"))
                             if request and type(values[3]) is int:
                                 # Only the newest example per rule and device pair is kept.
@@ -115,6 +135,7 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
                     except (ValueError,UnicodeError):
                         db.execute("INSERT INTO counters VALUES ('malformed',1) ON CONFLICT(name) DO UPDATE SET value=value+1")
                 db.execute("DELETE FROM alert_context WHERE rowid IN (SELECT rowid FROM alert_context ORDER BY rowid DESC LIMIT -1 OFFSET ?)",(MAX_CONTEXT,))
+                db.execute("DELETE FROM alert_names WHERE alert IN (SELECT alert FROM alert_names ORDER BY alert DESC LIMIT -1 OFFSET ?)",(MAX_NAMES,))
                 db.execute("INSERT OR REPLACE INTO offsets VALUES (?,?,?,?)",(*key,pos,anchor(pos)))
                 # One transaction per batch keeps progress if the process is stopped.
                 db.commit()

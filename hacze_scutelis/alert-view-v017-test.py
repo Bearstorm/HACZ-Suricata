@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as d:
     data = view["query"](root)
     assert [g["sid"] for g in data["groups"]] == [4, 3]
     assert [g["count"] for g in data["groups"]] == [2, 3]
-    assert data["counts"] == {"important": 5, "high": 3, "low": 5, "all": 10, "hidden": 0}
+    assert data["counts"] == {"important": 5, "high": 3, "low": 0, "technical": 5, "all": 10, "hidden": 0}
     assert view["query"](root, period="1h")["counts"]["all"] == 5
     assert view["query"](root, period="7d")["counts"]["all"] == 10
     assert view["query"](root, period="all")["counts"]["all"] == 11
@@ -64,12 +64,12 @@ with tempfile.TemporaryDirectory() as d:
     with tempfile.TemporaryDirectory() as calm:
         fill(Path(calm), [(stamp(5), 2, "ET DNS Query for .cc TLD", 21, "192.0.2.4", "192.0.2.8")] * 3 + [(stamp(4), 2, "ET DNS Query to a *.top domain - Likely Hostile", 22, "192.0.2.4", "192.0.2.8")])
         data = view["query"](Path(calm))
-        assert data["counts"] == {"important": 1, "high": 0, "low": 3, "all": 4, "hidden": 0} and [g["sid"] for g in data["groups"]] == [22]
+        assert data["counts"] == {"important": 1, "high": 0, "low": 3, "technical": 0, "all": 4, "hidden": 0} and [g["sid"] for g in data["groups"]] == [22]
         assert view["query"](Path(calm), "low")["groups"][0]["severity"] == 3
     view["change_hidden"](root, "hide", 2, None)
     view["change_hidden"](root, "hide", 3, "192.0.2.4")
     data = view["query"](root, "hidden")
-    assert data["counts"] == {"important": 2, "high": 0, "low": 0, "all": 2, "hidden": 8}
+    assert data["counts"] == {"important": 2, "high": 0, "low": 0, "technical": 0, "all": 2, "hidden": 8}
     assert {g["scope"] for g in data["groups"]} == {"all", "device"}
     view["change_hidden"](root, "show", 2, None)
     view["change_hidden"](root, "show", 3, "192.0.2.4")
@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory() as d:
         assert data["counts"]["high"] == 9, "no record is lost"
         assert [g["source"] for g in view["query"](dns, "high", "1.0.0.1")["groups"]] == [phone]
         view["change_hidden"](dns, "hide", 8, phone)
-        assert view["query"](dns, "high")["counts"] == {"important": 5, "high": 5, "low": 0, "all": 5, "hidden": 4}
+        assert view["query"](dns, "high")["counts"] == {"important": 5, "high": 5, "low": 0, "technical": 0, "all": 5, "hidden": 4}
         chain = [(1, at(9), 8, phone, server_ip), (2, at(8.9), 8, server_ip, "192.168.50.1"), (3, at(8.8), 8, "192.168.50.1", far[0])]
         assert {k: v[0] for k, v in view["forwarded"](chain).items()} == {2: 1, 3: 1}
 
@@ -230,5 +230,34 @@ with __import__("tempfile").TemporaryDirectory() as d:
     assert "znak nového riadku" in html_ and "môže skrývať ďalšiu" in html_
 for text, title in (("ET EXPLOIT x", "security flaw"), ("ET DROP Spamhaus", "blocklist"), ("ET TROJAN x", "malware"), ("GPL ICMP PING", "Ping")):
     assert title in view["explain"](text)[0][0], text
+
+# Names devices asked for: counted per device, never twice for a question passed on, searchable and escaped.
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    (root / "events").mkdir()
+    def lookup(seconds, source, destination, name, severity=2):
+        return json.dumps({"event_type": "alert", "timestamp": (now - timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.%f%z"),
+                           "src_ip": source, "dest_ip": destination, "dns": {"query": [{"type": "query", "rrname": name, "rrtype": "A"}]} if name else None,
+                           "alert": {"severity": severity, "signature": "ET DNS Query for .cc TLD", "signature_id": 5}}) + "\n"
+    (root / "eve.json").write_text(
+        lookup(900, "192.168.50.20", "192.168.50.2", "Api.Example.cc") + lookup(899.9, "192.168.50.2", "9.9.9.9", "api.example.cc")
+        + lookup(600, "192.168.50.20", "192.168.50.2", "api.example.cc") + lookup(300, "192.168.50.20", "192.168.50.2", "<b>.cc")
+        + lookup(200, "192.168.50.21", "192.168.50.2", None))
+    collect = runpy.run_path(str(here.with_name("incremental-collector-v011.py")))["collect"]
+    for _ in range(2):  # reading again adds nothing
+        collect(root / "eve.json", str(root / "events/events.sqlite"))
+    groups = {g["source"]: g for g in view["query"](root, "low")["groups"]}
+    assert set(groups) == {"192.168.50.20", "192.168.50.21"}
+    assert groups["192.168.50.20"]["asked"] == [("api.example.cc", 2), ("<b>.cc", 1)] and groups["192.168.50.20"]["count"] == 4
+    assert groups["192.168.50.21"]["asked"] == []
+    assert [g["source"] for g in view["query"](root, "all", "API.example")["groups"]] == ["192.168.50.20"]
+    escape = lambda v: __import__("html").escape(str(v), True)
+    slovak = view["render"](lambda en, sk: sk, escape, str, root, ("low", "", "24h"))
+    assert "Hľadané názvy" in slovak and "api.example.cc +1" in slovak and "<b>.cc" not in slovak and "nie je zaznamenaný" in slovak
+    english = view["render"](lambda en, sk: en, escape, str, root, ("technical", "", "24h"))
+    assert "Names it asked for" not in english and "Remarks of the detection engine" in english
+
+assert view["is_technical"](3, "SURICATA UDPv4 invalid checksum")
+assert not view["is_technical"](1, "SURICATA x") and not view["is_technical"](2, "SURICATA x") and not view["is_technical"](3, "ET INFO Suricata x")
 
 print("HACZE_SCUTELIS_ALERT_VIEW_TEST_PASSED")
