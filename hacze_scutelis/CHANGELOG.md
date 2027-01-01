@@ -1,5 +1,17 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.22.0 · Unreleased / Nevydané
+
+- First steps on the Overview lead through choosing the network card, preparing the rules and switching on monitoring, and say what is missing. Monitoring is still switched on only in the app configuration.
+- "What SCUTELIS sees" says plainly whether the capture sees most of the network, a part of it, or mostly Home Assistant, and how to see more. Only home addresses and times are stored for this, no content.
+- Advice no longer expects that you run your own DNS server.
+- The High severity tile lines up with the others.
+
+- Prvé kroky na Prehľade prevedú výberom sieťovej karty, prípravou pravidiel a zapnutím sledovania a povedia, čo chýba. Sledovanie sa stále zapína iba v konfigurácii aplikácie.
+- „Čo SCUTELIS vidí“ jasne povie, či zber vidí väčšinu siete, jej časť alebo hlavne Home Assistant, a ako vidieť viac. Ukladajú sa na to iba domáce adresy a časy, žiadny obsah.
+- Rady už nepredpokladajú, že máš vlastný DNS server.
+- Dlaždica Vysoká závažnosť je zarovnaná s ostatnými.
+
 ## 0.21.1 · Unreleased / Nevydané
 
 - The information window under the logo shows the version of the app and uses one language.

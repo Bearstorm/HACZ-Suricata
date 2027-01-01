@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-VERSION = "0.21.1"  # of the running code; the status file can still be from the previous one
+VERSION = "0.22.0"  # of the running code; the status file can still be from the previous one
 ROOT = Path("/data")
 HERE = Path(__file__).parent
 BRAND_FILES = {
@@ -118,6 +118,8 @@ OPEN_SCRIPT = (
 OPEN_SCRIPT_HASH = "sha256-"+base64.b64encode(hashlib.sha256(OPEN_SCRIPT.encode()).digest()).decode()
 
 addresses = runpy.run_path(str(HERE / "addresses-v020.py"))
+visibility = runpy.run_path(str(HERE / "visibility-v022.py"))
+guide = runpy.run_path(str(HERE / "setup-guide-v022.py"))
 names = device_names["Names"](home_states, inventory=network_scanner["names_by_ip"], hosts=network_scanner["hosts_by_ip"],
     holders=lambda root: {ip:spans[-1][0] for ip,spans in addresses["History"](root).data.items()})
 
@@ -341,7 +343,7 @@ STYLE = (':root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--bar:#fff;--fg:#1c
     '.tab{display:none;scroll-margin-top:200px}.tab:target,.tab:has(:target),main:not(:has(.tab:target,.tab :target)) #overview{display:block}'
     'body:not(:has(.tab:target,.tab :target)) a[href="#overview"],body:has(#overview:target) a[href="#overview"],body:has(#devices:target) a[href="#devices"],body:has(#history:target) a[href="#history"],body:has(#rules:target) a[href="#rules"],body:has(#ips:target,#ips :target) a[href="#ips"],body:has(#settings:target) a[href="#settings"]{color:var(--fg);border-bottom-color:var(--accent)}'
     'section.box,.stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px;margin:16px 0;min-width:0}'
-    '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:16px 0}.grid.wide{grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr))}.grid>*{margin:0!important}'
+    '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:16px 0}.grid.wide{grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr))}.grid>*,.grid>a>.stat{margin:0!important}.steps>li{margin:12px 0}.steps p{margin:6px 0}details li{margin:8px 0}'
     '.stat strong{display:block;font-size:30px}.stat svg{width:100%;height:44px;fill:var(--accent)}.stat.high{color:var(--high)}.stat.high svg{fill:var(--high)}.stat strong{color:var(--fg)}'
     '.pill{display:inline-block;padding:6px 12px;border-radius:20px;background:var(--goodbg);color:var(--good);font-weight:600}.muted{color:var(--muted)}.pill.off{background:var(--input);color:var(--high);border:1px solid var(--high)}'
     'label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}'
@@ -564,9 +566,20 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
         '<b>HACZE SCUTELIS</b><div>'+t("Security for your network","Bezpečnosť tvojej siete")+'</div><div class="muted">'+t("Runs as a Home Assistant app","Beží ako doplnok Home Assistanta")+'</div><p><small>'+t("Version","Verzia")+'</small>'+e(VERSION)+'</p>'+contacts+'</div>')
     nav = "".join('<a href="#'+anchor+'">'+t(en,sk_label)+'</a>' for anchor,en,sk_label in
         (("overview","Overview","Prehľad"),("devices","Devices","Zariadenia"),("history","Alerts","Incidenty"),("rules","Rules","Pravidlá"),("ips","IPS","IPS"),("settings","Settings","Nastavenia")))
-    overview_html = ('<div class="tab" id="overview"><h2>'+t("Overview","Prehľad")+'</h2><p><span class="pill'+("" if capture["live_capture"] else " off")+'">'+e(state)+'</span> <span class="muted">'+t("Last alert","Posledný incident")+': '+e(dates["day_time"](events.get("last_alert"),sk))+'</span></p>'
+    setup_html = seen_html = ""
+    if opts.get("mode","ids")=="ids":
+        found = guide["cards"](net["interfaces"],preferred=network_scanner["default_route"]()[0])
+        live = opts.get("live_capture") is True
+        done = guide["steps"](ROOT,found,sel.read(),live,capture)
+        if not all(done):
+            reason = capture["capture_reason"] if capture["capture_reason"] in guide["REASONS"] else net["reason"]
+            setup_html = guide["render"](t,e,done,found,sel.read(),live,reason,settings_token)
+        if capture["live_capture"]:
+            online = [d["ip"] for d in network_scanner["load"](ROOT)["devices"].values() if d.get("online") and d.get("kind")!="self"]
+            seen_html = visibility["render"](t,e,visibility["read"](ROOT,online))
+    overview_html = ('<div class="tab" id="overview"><h2>'+t("Overview","Prehľad")+'</h2><p><span class="pill'+("" if capture["live_capture"] else " off")+'">'+e(state)+'</span> <span class="muted">'+t("Last alert","Posledný incident")+': '+e(dates["day_time"](events.get("last_alert"),sk))+'</span></p>'+setup_html+
         '<div class="grid">'+cards+'</div><div class="grid wide"><section class="box"><h3>'+t("General statistics","Všeobecné štatistiky")+'</h3>'+general_html+'</section>'
-        '<section class="box"><h3>'+t("Top sources, last 24 hours","Najčastejšie zdroje za 24 hodín")+'</h3>'+sources_html+'</section></div>'
+        '<section class="box"><h3>'+t("Top sources, last 24 hours","Najčastejšie zdroje za 24 hodín")+'</h3>'+sources_html+'</section></div>'+seen_html+
         '<section class="box"><details id="status"><summary>'+t("Detailed status","Podrobný stav")+'</summary><table>'+table+'</table></details></section></div>')
     return ('<!doctype html><html data-theme="'+theme+'" lang="'+opts["language"]+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             ''+('<meta http-equiv="refresh" content="2;url=./?dv=all&amp;dr='+str(time.monotonic_ns())+'#devices">' if scanner.running() else '')+'<title>HACZE SCUTELIS</title><link rel="icon" href="./favicon.ico" type="image/x-icon"><style>'+STYLE+'</style>'
@@ -984,6 +997,19 @@ class Handler(BaseHTTPRequestHandler):
         self.redirect("./?"+urlencode({("dv" if form["back"]=="devices" else "av"):"all" if form["back"]=="devices" else "important",
             "ok":"3" if sent else "4"})+"#"+form["back"])
 
+    def setup_post(self):
+        form=self.small_form("settings","token",("interface",))
+        if form is None:
+            return
+        try:
+            opts, sel = settings()
+            cards = preflight["check"](opts)["interfaces"]
+            if form["interface"] not in cards or not sel.save(form["interface"],cards):
+                return self.send(400,"Invalid interface")
+        except (ValueError,OSError):
+            return self.send(400,"Unable to save")
+        self.redirect("./#overview")
+
     def notify_post(self):
         form=self.small_form("alerts","alert_token",("on",))
         if form is None:
@@ -1066,6 +1092,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.notify_test_post()
         if self.path == "/alert-notify":
             return self.notify_post()
+        if self.path == "/setup":
+            return self.setup_post()
         if self.path in ("/scan","/scan-every"):
             return self.scan_post()
         if self.path in ("/alerts","/names"):

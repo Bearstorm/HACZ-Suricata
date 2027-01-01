@@ -57,6 +57,22 @@ with tempfile.TemporaryDirectory() as d:
         conn.close()
         return result
     try:
+        # First steps: an administrator chooses a card here, monitoring itself stays in the app configuration.
+        check=m["page"].__globals__["preflight"]["check"]
+        m["page"].__globals__["preflight"]["check"]=lambda opts: dict(check(opts),interfaces=["eth7"])
+        body=request()[1]
+        assert 'id="setup"' in body and 'action="./setup"' in body and "Prvé kroky" in body and 'id="visibility"' not in body
+        token=re.search(r'name="token" value="([0-9a-f]{64})"',body).group(1)
+        assert 'action="./setup"' not in request(identity=user)[1]
+        assert request("POST",{"token":token,"interface":"eth7"},path="/setup",identity=user)[0]==403
+        assert request("POST",{"token":"0"*64,"interface":"eth7"},path="/setup")[0]==403
+        for bad in ("auto","eth8","../x"):
+            assert request("POST",{"token":token,"interface":bad},path="/setup")[0]==400,bad
+        assert request("POST",{"token":token,"interface":"eth7"},path="/setup")[0]==303
+        assert 'action="./setup"' not in request()[1] and 'id="setup"' in request()[1]
+        assert json.loads((root/"options.json").read_text())["live_capture"] is False
+        (root/"status/interface-selection").unlink()
+        m["page"].__globals__["preflight"]["check"]=check
         # Network scan: administrators only, one-time token, then the device list.
         class FakeScanner:
             calls=0
@@ -191,7 +207,7 @@ with tempfile.TemporaryDirectory() as d:
         assert "fixture-private-key" not in body
         def token(markup):
             tokens=re.findall(r'name="token" value="([a-f0-9]{64})"',markup)
-            assert len(tokens)==1
+            assert len(set(tokens))==1  # the first steps and the settings share one token
             return tokens[0]
         def snapshot():
             return {f.relative_to(root):(f.read_bytes(),f.stat().st_mtime_ns) for f in root.rglob("*") if f.is_file()}

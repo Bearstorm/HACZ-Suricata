@@ -41,8 +41,8 @@ KNOWN = tuple(
      ("A device asked for the address of a website or service with this ending.", "Zariadenie sa pýtalo na adresu stránky alebo služby s touto koncovkou."),
      ("Not by itself. Fraudsters like this ending, but advertising and some ordinary services use it too.",
       "Samo osebe nie. Podvodníci majú túto koncovku radi, používa ju však aj reklama a niektoré bežné služby."),
-     ("Check the full name. If you do not know it, block it in your DNS server.",
-      "Pozri si celý názov. Ak ho nepoznáš, zablokuj ho vo svojom DNS serveri.")),
+     ("Look at the name. If you do not know it, find out which app on that device uses it.",
+      "Pozri si názov. Ak ho nepoznáš, zisti, ktorá aplikácia na tom zariadení ho používa.")),
     (("dynamic_dns",), ("Question for a dynamic DNS service", "Dopyt na službu dynamického DNS"),
      ("A device asked for an address that follows a changing home connection, for example no-ip.",
       "Zariadenie sa pýtalo na adresu, ktorá sleduje meniace sa domáce pripojenie, napríklad no-ip."),
@@ -61,7 +61,7 @@ KNOWN = tuple(
     (("xiaomi", "leakage"), ("Possible Xiaomi data sharing (DNS)", "Možné odosielanie údajov Xiaomi (DNS)"),
      ("A name lookup matched a domain linked to Xiaomi data collection.", "Dopyt na meno sa zhoduje s doménou spájanou so zberom údajov Xiaomi."),
      ("It is informational. It does not prove that data left your network.", "Je to informácia. Nedokazuje, že údaje opustili tvoju sieť."),
-     ("If you do not want this, block the domain in your DNS filter.", "Ak to nechceš, zablokuj doménu vo svojom DNS filtri.")),
+     ("If you do not want this, limit data sharing in the settings of the device. An ad blocker for the whole network, for example AdGuard Home, can block the name.", "Ak to nechceš, obmedz zdieľanie údajov v nastaveniach zariadenia. Názov vie zablokovať aj blokovanie reklám pre celú sieť, napríklad AdGuard Home.")),
     (("invalid checksum",), ("Packet with a wrong checksum", "Paket s chybným kontrolným súčtom"),
      ("The packet did not match its own checksum.", "Paket nesedí so svojím kontrolným súčtom."),
      ("Usually harmless, often caused by network card features.", "Zvyčajne neškodné, často to spôsobujú funkcie sieťovej karty."),
@@ -592,11 +592,11 @@ def render(t, e, number, root, params=("important", "", "24h"), token="", resolv
                      + "</b><br>" + "<br>".join("<code>" + e(name) + "</code> · " + number(count) + "×" for name, count in listed)
                      + ("<br>" + t("Other names: ", "Ďalšie názvy: ") + number(len(rest)) if rest else "") + "</p>")
         elif is_lookup(group["signature"]):
-            body += ('<p class="muted">' + t("The full name was not recorded with this alert. Your DNS server may show it.",
-                                             "Celý názov pri tomto incidente nie je zaznamenaný. Môže ho ukázať tvoj DNS server.") + "</p>")
+            body += ('<p class="muted">' + t("The full name was not recorded with this alert.",
+                                             "Celý názov pri tomto incidente nie je zaznamenaný.") + "</p>")
         if group["onward"]:
             total = sum(group["onward"].values())
-            body += ("<p>" + e(device(ends[1])) + " " + t("is your DNS server and passed the question on to: ", "je tvoj DNS server a otázku poslal ďalej na: ")
+            body += ("<p>" + e(device(ends[1])) + " " + t("looks up addresses for your network (DNS) and passed the question on to: ", "vyhľadáva adresy pre tvoju sieť (DNS) a otázku poslal ďalej na: ")
                      + e(", ".join(sorted(group["onward"]))) + '.<br><span class="muted">'
                      + t("Records: ", "Záznamy: ") + number(group["count"]) + " = " + number(group["count"] - total)
                      + t(" from this device + ", " od tohto zariadenia + ") + number(total) + t(" passed on", " preposlaných") + ".</span></p>")

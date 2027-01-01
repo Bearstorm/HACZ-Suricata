@@ -2,8 +2,12 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import sqlite3
 import time
+from pathlib import Path
+
+visibility = runpy.run_path(str(Path(__file__).with_name("visibility-v022.py")))
 
 MAX_CONTEXT = 5000
 MAX_NAMES = 50000
@@ -64,6 +68,7 @@ def prepare(db, database_limit):
     db.execute("CREATE TABLE IF NOT EXISTS alert_context (signature_id INTEGER,source_ip TEXT,destination_ip TEXT,host TEXT,method TEXT,path TEXT,status INTEGER,marks TEXT,PRIMARY KEY(signature_id,source_ip,destination_ip))")
     # alert is the rowid in alerts, which is never deleted from or vacuumed.
     db.execute("CREATE TABLE IF NOT EXISTS alert_names (alert INTEGER PRIMARY KEY,name TEXT NOT NULL)")
+    visibility["prepare"](db)
     db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY,value INTEGER NOT NULL)")
 
 def initialize(database, database_limit=2*1024**3):
@@ -72,7 +77,7 @@ def initialize(database, database_limit=2*1024**3):
         prepare(db, database_limit)
 
 def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
-            batch_lines=128, budget_seconds=5.0, state=None):
+            batch_lines=128, budget_seconds=5.0, state=None, own=()):
     os.makedirs(os.path.dirname(database) or ".", exist_ok=True)
     with sqlite3.connect(database, timeout=30) as db:
         prepare(db, database_limit)
@@ -88,6 +93,7 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
             more=True
             while more:
                 f.seek(pos)
+                met={}
                 for _ in range(batch_lines):
                     if not can_write():
                         more=False
@@ -115,6 +121,13 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
                                 delta=value if old is None or value<old[0] else value-old[0]
                                 db.execute("INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=value+excluded.value",(name,delta))
                                 db.execute("INSERT OR REPLACE INTO counters VALUES (?,?)",(name+"_last",value))
+                        if event.get("event_type")=="flow":
+                            who=visibility["seen_in"](event,own)
+                            at=visibility["moment"](event) if who else None
+                            if at is not None:
+                                for address in who:
+                                    first,last=met.get(address,(at,at))
+                                    met[address]=min(first,at),max(last,at)
                         if event.get("event_type")=="alert":
                             a=event.get("alert")
                             if not isinstance(a,dict):
@@ -135,6 +148,7 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
                     except (ValueError,UnicodeError):
                         db.execute("INSERT INTO counters VALUES ('malformed',1) ON CONFLICT(name) DO UPDATE SET value=value+1")
                 db.execute("DELETE FROM alert_context WHERE rowid IN (SELECT rowid FROM alert_context ORDER BY rowid DESC LIMIT -1 OFFSET ?)",(MAX_CONTEXT,))
+                visibility["save"](db,met)
                 db.execute("DELETE FROM alert_names WHERE alert IN (SELECT alert FROM alert_names ORDER BY alert DESC LIMIT -1 OFFSET ?)",(MAX_NAMES,))
                 db.execute("INSERT OR REPLACE INTO offsets VALUES (?,?,?,?)",(*key,pos,anchor(pos)))
                 # One transaction per batch keeps progress if the process is stopped.

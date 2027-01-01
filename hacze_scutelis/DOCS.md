@@ -1,4 +1,22 @@
-# HACZE SCUTELIS 0.21.1
+# HACZE SCUTELIS 0.22.0
+
+## Začíname
+
+1. Nainštaluj aplikáciu, spusti ju a otvor **HACZE SCUTELIS** v bočnom menu.
+2. Na Prehľade sú **Prvé kroky**. Vyber sieťovú kartu. Pravidlá sa pripravia samy.
+3. Zapni **Živé monitorovanie** v konfigurácii aplikácie, ulož a reštartuj ju.
+4. Asi po pol hodine pozri na Prehľade **Čo SCUTELIS vidí**. Ak vidí hlavne Home Assistant, nájdeš tam, ako vidieť viac.
+
+SCUTELIS v tomto režime iba sleduje. Nič neblokuje a nastavenia siete nemení.
+
+## Getting started
+
+1. Install the app, start it and open **HACZE SCUTELIS** in the sidebar.
+2. The Overview shows **First steps**. Choose the network card. The rules prepare themselves.
+3. Switch on **Live monitoring** in the app configuration, save and restart the app.
+4. After about half an hour look at **What SCUTELIS sees** on the Overview. If it sees mostly Home Assistant, it says how to see more.
+
+In this mode SCUTELIS only watches. It blocks nothing and does not change network settings.
 
 ## Log retention / Uchovávanie logov
 

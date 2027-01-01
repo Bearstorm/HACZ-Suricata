@@ -3,6 +3,14 @@ from pathlib import Path
 collector=runpy.run_path(str(Path(__file__).with_name("incremental-collector-v011.py")))
 collect=collector["collect"]
 initialize=collector["initialize"]
+OWN={"addresses":frozenset(),"at":None}
+
+def own(now=None):
+    """Addresses of this computer, asked again every minute."""
+    now=time.monotonic() if now is None else now
+    if OWN["at"] is None or now-OWN["at"]>=60:
+        OWN.update(addresses=collector["visibility"]["own_addresses"](),at=now)
+    return OWN["addresses"]
 
 storage_status=runpy.run_path(str(Path(__file__).with_name("storage-guard-v011.py")))["storage_status"]
 rotation=runpy.run_path(str(Path(__file__).with_name("log-rotation-v011.py")))
@@ -26,7 +34,7 @@ def scan(directory, database, state=None):
             if not storage_status(Path(database).parent.parent)["collector_ok"]:
                 print("HACZE SCUTELIS COLLECTOR STORAGE LIMIT",flush=True)
                 return
-            collect(p,database,lambda: storage_status(Path(database).parent.parent)["collector_ok"],state=state)
+            collect(p,database,lambda: storage_status(Path(database).parent.parent)["collector_ok"],state=state,own=own())
         except FileNotFoundError:
             continue
 

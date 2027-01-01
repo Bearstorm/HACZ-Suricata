@@ -88,6 +88,8 @@ COPY addresses-v020.py /addresses-v020.py
 COPY home-socket-v020.py /home-socket-v020.py
 COPY notify-v020.py /notify-v020.py
 COPY localize-v020.py /localize-v020.py
+COPY visibility-v022.py /visibility-v022.py
+COPY setup-guide-v022.py /setup-guide-v022.py
 
 # Experimental diagnostic modules only; existing IDS entrypoint remains unchanged.
 COPY ips-preflight.py ips-inventory.py ips-inline-config.py ips-rule-policy.py ips-rule-stage.py ips-emergency.py ips-runtime.py ips-launch-plan.py ips-full-config.py ips-process.py ips-start-validation.py ips-owner.py ips-engine-ready.py ips-control.py ips-http-auth.py ips-ingress-auth.py ips-http-dispatch.py ips-http-adapter.py ips-controls-panel.py ips-history.py ips-history-store.py ips-history-panel.py ips-history-collect.py ips-history-service.py ips-notifications.py /opt/hacze_scutelis/ips/
