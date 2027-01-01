@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-VERSION = "0.22.0"  # of the running code; the status file can still be from the previous one
+VERSION = "0.23.0"  # of the running code; the status file can still be from the previous one
 ROOT = Path("/data")
 HERE = Path(__file__).parent
 BRAND_FILES = {
@@ -205,7 +205,8 @@ def announce_devices(message, events):
     for event in events:
         core_post("events/hacze_scutelis_new_device",event)
 
-scanner = network_scanner["Scanner"](home_devices, announce=announce_devices, link=app_link,
+listener = runpy.run_path(str(HERE / "listener-v023.py"))["Listener"](network_scanner["home_network"])
+scanner = network_scanner["Scanner"](home_devices, announce=announce_devices, link=app_link, heard=listener.heard,
     hosts=network_hosts, shown=notice_shown,
     dismiss=lambda: core_post("services/persistent_notification/dismiss",{"notification_id":NEW_DEVICES}))
 notifier = runpy.run_path(str(HERE / "notify-v020.py"))
@@ -343,7 +344,7 @@ STYLE = (':root{color-scheme:light;--bg:#f2f5f8;--panel:#fff;--bar:#fff;--fg:#1c
     '.tab{display:none;scroll-margin-top:200px}.tab:target,.tab:has(:target),main:not(:has(.tab:target,.tab :target)) #overview{display:block}'
     'body:not(:has(.tab:target,.tab :target)) a[href="#overview"],body:has(#overview:target) a[href="#overview"],body:has(#devices:target) a[href="#devices"],body:has(#history:target) a[href="#history"],body:has(#rules:target) a[href="#rules"],body:has(#ips:target,#ips :target) a[href="#ips"],body:has(#settings:target) a[href="#settings"]{color:var(--fg);border-bottom-color:var(--accent)}'
     'section.box,.stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px;margin:16px 0;min-width:0}'
-    '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:16px 0}.grid.wide{grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr))}.grid>*,.grid>a>.stat{margin:0!important}.steps>li{margin:12px 0}.steps p{margin:6px 0}details li{margin:8px 0}'
+    '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:16px 0}.grid.wide{grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr))}.grid>*,.grid>a>.stat{margin:0!important}.steps>li{margin:12px 0}.steps p{margin:6px 0}.source{padding:12px 0;border-top:1px solid var(--line)}.source>p{margin:4px 0}details li{margin:8px 0}'
     '.stat strong{display:block;font-size:30px}.stat svg{width:100%;height:44px;fill:var(--accent)}.stat.high{color:var(--high)}.stat.high svg{fill:var(--high)}.stat strong{color:var(--fg)}'
     '.pill{display:inline-block;padding:6px 12px;border-radius:20px;background:var(--goodbg);color:var(--good);font-weight:600}.muted{color:var(--muted)}.pill.off{background:var(--input);color:var(--high);border:1px solid var(--high)}'
     'label{display:block;margin:12px 0 4px}select,button,input{font:inherit;color:var(--fg);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:9px;max-width:100%;box-sizing:border-box}button{margin-top:16px}'
@@ -575,8 +576,11 @@ def page(accept_language="",history_query="",controls_html="", *, settings_token
             reason = capture["capture_reason"] if capture["capture_reason"] in guide["REASONS"] else net["reason"]
             setup_html = guide["render"](t,e,done,found,sel.read(),live,reason,settings_token)
         if capture["live_capture"]:
-            online = [d["ip"] for d in network_scanner["load"](ROOT)["devices"].values() if d.get("online") and d.get("kind")!="self"]
-            seen_html = visibility["render"](t,e,visibility["read"](ROOT,online))
+            present = [d for d in network_scanner["load"](ROOT)["devices"].values() if d.get("online") and d.get("kind")!="self"]
+            sight = visibility["read"](ROOT,[d["ip"] for d in present],router=next((d["ip"] for d in present if d.get("kind")=="router"),None))
+            called = {d["ip"]:d.get("name") or d.get("host") or d.get("maker") for d in present}
+            called.update(names.lookup(ROOT,sight["silent"][:60]))
+            seen_html = visibility["render"](t,e,sight,called,listener.active)
     overview_html = ('<div class="tab" id="overview"><h2>'+t("Overview","Prehľad")+'</h2><p><span class="pill'+("" if capture["live_capture"] else " off")+'">'+e(state)+'</span> <span class="muted">'+t("Last alert","Posledný incident")+': '+e(dates["day_time"](events.get("last_alert"),sk))+'</span></p>'+setup_html+
         '<div class="grid">'+cards+'</div><div class="grid wide"><section class="box"><h3>'+t("General statistics","Všeobecné štatistiky")+'</h3>'+general_html+'</section>'
         '<section class="box"><h3>'+t("Top sources, last 24 hours","Najčastejšie zdroje za 24 hodín")+'</h3>'+sources_html+'</section></div>'+seen_html+
@@ -1216,6 +1220,7 @@ if __name__ == "__main__":
     server = HTTPServer(("0.0.0.0", port), Handler)
     print(f"HACZE SCUTELIS INGRESS PORT {port}", flush=True)
     server.timeout = 2
+    listener.start()
     running = True
     import time
     next_storage_check=0
@@ -1232,7 +1237,7 @@ if __name__ == "__main__":
                 next_storage_check=now+15
                 follow_addresses()
                 try:
-                    scanner.tick(ROOT)
+                    scanner.tick(ROOT) or scanner.notice_strangers(ROOT)
                     notifier["check"](ROOT,announce_alerts,lambda ips: names.lookup(ROOT,ips),link=app_link,people=people)
                 except (OSError,ValueError):
                     pass

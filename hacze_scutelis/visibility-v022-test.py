@@ -1,6 +1,7 @@
 """What the capture sees, and the first steps on the Overview."""
 import html
 import json
+import re
 import runpy
 import sqlite3
 import tempfile
@@ -51,10 +52,10 @@ with tempfile.TemporaryDirectory() as d:
     fill(root, [flow(ME, "9.9.9.9", age=60)])
     assert v["read"](root, home)["level"] == "measuring", "one minute proves nothing"
     fill(root, [flow(ME, "9.9.9.9", age=3600), flow(home[0], "9.9.9.9")])
-    assert v["read"](root, home) == {"level": "own", "seen": 1, "total": 10}
+    assert v["read"](root, home) ["level"] == "own" and v["read"](root, home)["seen"] == 1
     fill(root, [flow(ip, "9.9.9.9") for ip in home[:4]])
-    assert v["read"](root, home) == {"level": "part", "seen": 4, "total": 10}
-    assert v["read"](root) == {"level": "part", "seen": 4, "total": 0}
+    assert {k: v["read"](root, home)[k] for k in ("level", "seen", "total")} == {"level": "part", "seen": 4, "total": 10}
+    assert {k: v["read"](root)[k] for k in ("level", "seen", "total")} == {"level": "part", "seen": 4, "total": 0}
     fill(root, [flow(ip, "9.9.9.9") for ip in home[:5]])
     assert v["read"](root, home)["level"] == "wide"
     assert v["read"](root, home, now + 2 * 86400)["level"] == "measuring", "old observations expire"
@@ -66,11 +67,41 @@ with tempfile.TemporaryDirectory() as d:
     assert db.execute("SELECT count(*) FROM visibility").fetchone()[0] <= v["MAX_ADDRESSES"] + 1
     assert db.execute("SELECT count(*) FROM visibility WHERE address='self'").fetchone()[0] == 1
     db.close()
+# Questions for names: who asks this computer, and who does not.
+def question(source, destination=ME, kind="query", age=60):
+    return {**flow(source, destination, age=age), "event_type": "dns", "flow": None, "dns": {"type": kind, "rrname": "private.example"}}
+
+asked = lambda *a, **k: v["asked_by"](question(*a, **k), own)
+assert asked("192.168.50.20") == asked("192.168.50.20", kind="request") == "192.168.50.20"
+assert asked("192.168.50.20", "9.9.9.9") is asked(ME, "127.0.0.1") is asked("192.168.50.20", kind="answer") is asked("9.9.9.9") is None
+assert v["asked_by"]({}, own) is v["asked_by"]({"dns": {"type": "query"}, "src_ip": 4}, own) is None
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    gateway = "192.168.50.1"
+    state = lambda: v["read"](root, home + [gateway], router=gateway)
+    fill(root, [flow(ME, "9.9.9.9", age=60)])
+    assert state()["names"] == "measuring"
+    fill(root, [flow(ME, "9.9.9.9", age=3600)])
+    assert state()["names"] == "none"
+    fill(root, [question(gateway)])
+    assert state()["names"] == "none" and state()["through_router"]
+    assert "pýta sa iba router" in v["render"](t_sk, escape, state())
+    fill(root, [question(ip) for ip in home[:6]])
+    now_seen = state()
+    assert (now_seen["names"], now_seen["asking"], now_seen["askable"], now_seen["through_router"]) == ("some", 6, 10, False)
+    assert now_seen["silent"] == home[6:] and now_seen["level"] == "own", "asking for names is not a view of connections"
+    shown = v["render"](t_sk, escape, now_seen, {home[6]: "<b>Lampa"}, True)
+    assert "videné: 6 z 10" in shown and "&lt;b&gt;Lampa (" + home[6] + ")" in shown and "Ako vidieť názvy" not in shown
+    assert b"private.example" not in b"".join(p.read_bytes() for p in (root / "events").iterdir()), "the database does not keep the names"
+
+base = {"seen": 4, "asking": 2, "silent": home[:3], "through_router": False}
 for level in ("measuring", "own", "part", "wide"):
     for total in (0, 10):
-        slovak, english = (v["render"](t, escape, {"level": level, "seen": 4, "total": total}) for t in (t_sk, t_en))
-        assert slovak.count("<") == english.count("<") and slovak != english
-assert "4 z 10" in v["render"](t_sk, escape, {"level": "part", "seen": 4, "total": 10})
+        for names in ("measuring", "none", "some"):
+            data = dict(base, level=level, total=total, askable=total, names=names)
+            slovak, english = (v["render"](t, escape, data) for t in (t_sk, t_en))
+            assert slovak.count("<") == english.count("<") and slovak != english
+            assert all(len(re.findall("<" + x + "[ >]", slovak)) == slovak.count("</" + x + ">") for x in ("details", "ol", "li", "div", "section", "p", "span"))
 
 with tempfile.TemporaryDirectory() as d:
     root = Path(d)

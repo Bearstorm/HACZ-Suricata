@@ -61,77 +61,130 @@ def moment(event):
         return None
 
 
+def asked_by(event, own):
+    """Home address of the device that asked this computer for the address of a name, else None."""
+    dns, source = event.get("dns"), event.get("src_ip")
+    if not isinstance(dns, dict) or dns.get("type") not in ("query", "request") or not isinstance(source, str):
+        return None
+    return source if event.get("dest_ip") in own and source not in own and _place(source) == "home" else None
+
+
+TABLES = ("visibility", "visibility_names")  # whole connections, questions for names
+
+
 def prepare(db):
-    db.execute("CREATE TABLE IF NOT EXISTS visibility (address TEXT PRIMARY KEY,first REAL NOT NULL,last REAL NOT NULL)")
+    for table in TABLES:
+        db.execute("CREATE TABLE IF NOT EXISTS " + table + " (address TEXT PRIMARY KEY,first REAL NOT NULL,last REAL NOT NULL)")
 
 
-def save(db, found):
+def save(db, found, table="visibility"):
     """found: {address: (first, last)} of one batch."""
-    if found:
-        db.executemany("INSERT INTO visibility VALUES (?,?,?) ON CONFLICT(address) DO UPDATE SET first=min(first,excluded.first),last=max(last,excluded.last)",
+    if found and table in TABLES:
+        db.executemany("INSERT INTO " + table + " VALUES (?,?,?) ON CONFLICT(address) DO UPDATE SET first=min(first,excluded.first),last=max(last,excluded.last)",
                        [(address, *span) for address, span in found.items()])
-        db.execute("DELETE FROM visibility WHERE address!=? AND address IN (SELECT address FROM visibility ORDER BY last DESC LIMIT -1 OFFSET ?)", (SELF, MAX_ADDRESSES))
+        db.execute("DELETE FROM " + table + " WHERE address!=? AND address IN (SELECT address FROM " + table + " ORDER BY last DESC LIMIT -1 OFFSET ?)", (SELF, MAX_ADDRESSES))
 
 
-def read(root, online=(), now=None):
-    """online: addresses of the other devices found by the last scan."""
+def _rows(root, table, since):
+    try:
+        db = sqlite3.connect((Path(root) / "events/events.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=0.5)
+        try:
+            return db.execute("SELECT address,first FROM " + table + " WHERE last>=?", (since,)).fetchall()
+        finally:
+            db.close()
+    except (sqlite3.Error, OSError):
+        return []
+
+
+def read(root, online=(), now=None, router=None):
+    """online: addresses of the other devices found by the last scan; router: its address, when known."""
     now = now or time.time()
     since = now - DAY
     try:  # another card sees another part of the network
         since = max(since, (Path(root) / "status/interface-selection").stat().st_mtime)
     except OSError:
         pass
-    path = Path(root) / "events/events.sqlite"
-    rows = []
-    try:
-        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.5)
-        try:
-            rows = db.execute("SELECT address,first FROM visibility WHERE last>=?", (since,)).fetchall()
-        finally:
-            db.close()
-    except (sqlite3.Error, OSError):
-        pass
     online = set(online)
+
+    def settled(rows):
+        return bool(rows) and now - max(since, min(first for _, first in rows)) >= SETTLE
+
+    rows = _rows(root, "visibility", since)
     devices = {address for address, _ in rows if address != SELF}
     seen = len(devices & online) if online else len(devices)
     if len(devices) < FEW or (online and not seen):
-        begun = max(since, min((first for _, first in rows), default=now))
-        level = "own" if rows and now - begun >= SETTLE else "measuring"
+        level = "own" if settled(rows) else "measuring"
     else:
         level = "wide" if online and seen * 2 >= len(online) else "part"
-    return {"level": level, "seen": seen, "total": len(online)}
+    rows = _rows(root, "visibility_names", since)
+    askers = {address for address, _ in rows if address != SELF}
+    others = online - {router}  # a router asks for itself or for everybody, never as one of the devices
+    asking = askers & others if others else askers - {router}
+    return {"level": level, "seen": seen, "total": len(online),
+            "names": "some" if asking else "none" if settled(rows) else "measuring", "asking": len(asking), "askable": len(others),
+            "silent": sorted(others - askers, key=ipaddress.ip_address), "through_router": router in askers and len(asking) < FEW}
 
 
-def render(t, e, data):
-    of = str(data["seen"]) + (t(" of ", " z ") + str(data["total"]) if data["total"] else "")
-    title, text = {
-        "measuring": (t("Finding out what SCUTELIS sees", "Zisťujem, čo SCUTELIS vidí"),
-                      t("This takes about half an hour after monitoring starts. Come back later.",
-                        "Trvá to asi pol hodiny od zapnutia sledovania. Vráť sa neskôr.")),
-        "own": (t("SCUTELIS sees mostly Home Assistant", "SCUTELIS vidí hlavne Home Assistant"),
-                t("It sees what Home Assistant sends and receives, but almost nothing between your other devices and the internet. It could miss an attack on another device.",
-                  "Vidí, čo posiela a prijíma Home Assistant, ale takmer nič medzi ostatnými zariadeniami a internetom. Útok na iné zariadenie by nemusel zachytiť.")),
-        "part": (t("SCUTELIS sees part of your network", "SCUTELIS vidí časť tvojej siete"),
-                 t("Devices whose communication it saw in the last 24 hours: ", "Zariadenia, ktorých komunikáciu videl za posledných 24 hodín: ") + of + "."),
-        "wide": (t("SCUTELIS sees most of your network", "SCUTELIS vidí väčšinu tvojej siete"),
-                 t("Devices whose communication it saw in the last 24 hours: ", "Zariadenia, ktorých komunikáciu videl za posledných 24 hodín: ") + of + "."),
-    }[data["level"]]
-    mark = {"wide": "done", "own": "suspect"}.get(data["level"], "")
-    out = ('<section class="box" id="visibility"><h3>' + t("What SCUTELIS sees", "Čo SCUTELIS vidí") + '</h3><p class="' + mark + '">' + e(title) + "</p><p>" + e(text) + "</p>")
-    if data["level"] in ("part", "wide"):
-        out += '<p class="muted">' + t("It cannot see communication that does not pass the watched cable, for example between two devices on the same Wi-Fi.",
-                                       "Nevidí komunikáciu, ktorá nejde cez sledovaný kábel, napríklad medzi dvomi zariadeniami na tej istej Wi-Fi.") + "</p>"
-        if not data["total"]:
-            out += "<p>" + t("Scan the network on the Devices tab to see how many devices that is out of all.",
-                             "Spusti skenovanie v záložke Zariadenia a uvidíš, koľko zariadení to je zo všetkých.") + "</p>"
+def render(t, e, data, called=None, listening=False):
+    """called: {address: name} for the devices that do not ask."""
+    called = called or {}
+
+    def ratio(count, total):
+        return str(count) + (t(" of ", " z ") + str(total) if total else "")
+
+    def source(title, value, mark, text, more=""):
+        return ('<div class="source"><b>' + title + '</b> <span class="' + mark + '">' + e(value) + "</span><p class=\"muted\">" + text + "</p>" + more + "</div>")
+
+    measuring = t("finding out, about half an hour", "zisťujem, asi pol hodiny")
+    out = '<section class="box" id="visibility"><h3>' + t("What SCUTELIS sees", "Čo SCUTELIS vidí") + "</h3>"
+    out += source(t("Who is in the network", "Kto je v sieti"), t("found: ", "nájdené: ") + str(data["total"]) if data["total"] else t("not scanned yet", "ešte sa neskenovalo"),
+                  "done" if data["total"] else "",
+                  (t("New devices are usually noticed within a few minutes, as soon as they introduce themselves to the network. Automatic scanning has to be on.",
+                     "Nové zariadenie si zvyčajne všimne do pár minút, keď sa v sieti ohlási. Musí byť zapnuté automatické skenovanie.") if listening else
+                   t("New devices are found by scanning.", "Nové zariadenia nájde skenovanie.")) if data["total"] else
+                  t("Scan the network on the Devices tab.", "Spusti skenovanie v záložke Zariadenia."))
+    many = data["asking"] * 2 >= data["askable"] and data["asking"]
+    if data["names"] == "some" and not data["through_router"]:
+        text = t("It sees which names these devices ask Home Assistant for and reports the dangerous ones it recognises. The database keeps a name only with an alert; the temporary logs hold all of them until they are deleted.",
+                 "Vidí, na aké názvy sa tieto zariadenia pýtajú Home Assistanta, a hlási nebezpečné, ktoré spozná. V databáze ostane názov iba pri incidente, v dočasných logoch sú všetky, kým sa logy nezmažú.")
+    elif data["through_router"]:
+        text = t("The router asks for the others, so it is not visible which device asked.", "Za ostatných sa pýta router, preto nevidno, ktoré zariadenie sa pýtalo.")
+    elif data["names"] == "none":
+        text = t("No device asks Home Assistant for names.", "Žiadne zariadenie sa na názvy nepýta Home Assistanta.")
+    else:
+        text = t("It counts devices that ask Home Assistant for names.", "Ráta zariadenia, ktoré sa na názvy pýtajú Home Assistanta.")
+    more = ""
+    if data["names"] == "some" and data["silent"]:
+        listed = [(called.get(ip) + " (" + ip + ")") if called.get(ip) else ip for ip in data["silent"][:60]]
+        more += ("<details><summary>" + t("Who did not ask in the last 24 hours", "Kto sa za posledných 24 hodín nepýtal") + " (" + str(len(data["silent"])) + ")</summary><p>"
+                 + "<br>".join(e(x) for x in listed) + '</p><p class="muted">'
+                 + t("Devices that stay at home, such as sensors and plugs, often do not need names. Others may use a different or encrypted service.",
+                     "Zariadenia, ktoré nejdú na internet, napríklad senzory a zásuvky, názvy často nepotrebujú. Iné môžu používať inú alebo šifrovanú službu.") + "</p></details>")
+    if data["names"] != "measuring" and not many:
+        more += ("<details><summary>" + t("How to see names of more devices", "Ako vidieť názvy viacerých zariadení") + "</summary><ol>"
+                 "<li>" + t("In Home Assistant install a DNS server, for example the app AdGuard Home. Skip this if you have one.",
+                            "V Home Assistante nainštaluj DNS server, napríklad aplikáciu AdGuard Home. Ak ho máš, tento krok preskoč.") + "</li>"
+                 "<li>" + t("Make sure Home Assistant always keeps the same address. In the DHCP settings of the router enter it as the DNS server.",
+                            "Uisti sa, že Home Assistant má stále rovnakú adresu. V nastaveniach DHCP na routeri ju zadaj ako DNS server.") + "</li>"
+                 "<li>" + t("Careful: when Home Assistant is not running, devices cannot look up names and the internet seems broken. A second DNS server in the router helps, but devices may use it at other times too.",
+                            "Pozor: keď Home Assistant nebeží, zariadenia nenájdu názvy a internet sa javí ako nefunkčný. Pomôže druhý DNS server v routeri, zariadenia ho však môžu používať aj inokedy.") + "</li></ol></details>")
+    out += source(t("Names devices ask for (DNS)", "Názvy, na ktoré sa zariadenia pýtajú (DNS)"),
+                  measuring if data["names"] == "measuring" else t("only the router asks", "pýta sa iba router") if data["through_router"]
+                  else t("none", "žiadne") if data["names"] == "none" else t("seen: ", "videné: ") + ratio(data["asking"], data["askable"]),
+                  "done" if many and not data["through_router"] else "", text, more)
+    value = {"measuring": measuring, "own": t("mostly Home Assistant", "hlavne Home Assistant")}.get(data["level"]) or t("seen: ", "videné: ") + ratio(data["seen"], data["total"])
+    text = {"measuring": t("It compares whose connections reach this computer.", "Porovnáva, čie spojenia sa dostanú až k tomuto počítaču."),
+            "own": t("It sees what Home Assistant sends and receives, but almost nothing between your other devices and the internet. It could miss an attack on another device.",
+                     "Vidí, čo posiela a prijíma Home Assistant, ale takmer nič medzi ostatnými zariadeniami a internetom. Útok na iné zariadenie by nemusel zachytiť.")}.get(data["level"]) or t(
+            "It cannot see communication that does not pass the watched cable, for example between two devices on the same Wi-Fi.",
+            "Nevidí komunikáciu, ktorá nejde cez sledovaný kábel, napríklad medzi dvomi zariadeniami na tej istej Wi-Fi.")
+    more = ""
     if data["level"] in ("own", "part"):
-        out += ("<details><summary>" + t("How to see more", "Ako vidieť viac") + "</summary><ol>"
+        more = ("<details><summary>" + t("How to see whole connections of other devices", "Ako vidieť celú komunikáciu ostatných zariadení") + "</summary><ol>"
                 "<li>" + t("You need a switch or router that can copy traffic to another port. The manual calls it port mirroring or SPAN.",
                            "Potrebuješ switch alebo router, ktorý vie kopírovať prevádzku na iný port. V návode sa to volá zrkadlenie portu, port mirroring alebo SPAN.") + "</li>"
                 "<li>" + t("Set it to copy the port that leads to your router to the port with Home Assistant.",
                            "Nastav ho tak, aby kopíroval port, ktorý vedie k routeru, na port, kde je zapojený Home Assistant.") + "</li>"
                 "<li>" + t("Careful with a single network card: on some switches the port that receives the copy stops carrying normal traffic and Home Assistant would lose its connection. Check the manual first, or use a second card only for the copy.",
-                           "Pozor pri jednej sieťovej karte: na niektorých switchoch port, ktorý prijíma kópiu, prestane prenášať bežnú prevádzku a Home Assistant by stratil spojenie. Najprv si to over v návode alebo použi druhú kartu iba na kópiu.") + "</li></ol><p>"
-                + t("Without it SCUTELIS still watches Home Assistant and finds new devices in your network.",
-                    "Aj bez toho SCUTELIS sleduje Home Assistant a nájde nové zariadenia v tvojej sieti.") + "</p></details>")
-    return out + "</section>"
+                           "Pozor pri jednej sieťovej karte: na niektorých switchoch port, ktorý prijíma kópiu, prestane prenášať bežnú prevádzku a Home Assistant by stratil spojenie. Najprv si to over v návode alebo použi druhú kartu iba na kópiu.") + "</li></ol></details>")
+    return out + source(t("Whole connections", "Celá komunikácia"), value, "done" if data["level"] == "wide" else "", text, more) + "</section>"

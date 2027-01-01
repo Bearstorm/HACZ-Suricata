@@ -1,5 +1,15 @@
 # HACZE SCUTELIS · Changelog
 
+## 0.23.0 · Unreleased / Nevydané
+
+- More from a single network card: a new device is noticed soon after it introduces itself to the network, not only at the next automatic scan. SCUTELIS only listens for this. It works when automatic scanning is on.
+- "What SCUTELIS sees" is divided by source: who is in the network, which devices ask Home Assistant for names (DNS), and whose whole connections are visible. It lists devices that do not ask and says how to see more.
+- For this only home addresses and times are added to the database. As before, it keeps names only with an alert, and the temporary Suricata logs hold all of them until they are deleted.
+
+- Viac z jednej sieťovej karty: nové zariadenie si všimne krátko po tom, ako sa v sieti ohlási, nie až pri ďalšom automatickom skenovaní. SCUTELIS pritom iba počúva. Funguje to, keď je zapnuté automatické skenovanie.
+- „Čo SCUTELIS vidí“ je rozdelené podľa zdroja: kto je v sieti, ktoré zariadenia sa na názvy (DNS) pýtajú Home Assistanta a čiu celú komunikáciu vidno. Vypíše zariadenia, ktoré sa nepýtajú, a poradí, ako vidieť viac.
+- Do databázy na to pribudnú iba domáce adresy a časy. Názvy v nej ako doteraz ostávajú iba pri incidente a dočasné logy Suricaty ich obsahujú všetky, kým sa nezmažú.
+
 ## 0.22.0 · Unreleased / Nevydané
 
 - First steps on the Overview lead through choosing the network card, preparing the rules and switching on monitoring, and say what is missing. Monitoring is still switched on only in the app configuration.

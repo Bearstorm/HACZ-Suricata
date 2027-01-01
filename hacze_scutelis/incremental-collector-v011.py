@@ -93,7 +93,7 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
             more=True
             while more:
                 f.seek(pos)
-                met={}
+                met, askers={}, {}
                 for _ in range(batch_lines):
                     if not can_write():
                         more=False
@@ -128,6 +128,13 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
                                 for address in who:
                                     first,last=met.get(address,(at,at))
                                     met[address]=min(first,at),max(last,at)
+                                    askers[visibility["SELF"]]=met[address]  # since when questions are counted
+                        if event.get("event_type")=="dns":
+                            asker=visibility["asked_by"](event,own)
+                            at=visibility["moment"](event) if asker else None
+                            if at is not None:
+                                first,last=askers.get(asker,(at,at))
+                                askers[asker]=min(first,at),max(last,at)
                         if event.get("event_type")=="alert":
                             a=event.get("alert")
                             if not isinstance(a,dict):
@@ -149,6 +156,7 @@ def collect(source, database, can_write=lambda: True, database_limit=2*1024**3,
                         db.execute("INSERT INTO counters VALUES ('malformed',1) ON CONFLICT(name) DO UPDATE SET value=value+1")
                 db.execute("DELETE FROM alert_context WHERE rowid IN (SELECT rowid FROM alert_context ORDER BY rowid DESC LIMIT -1 OFFSET ?)",(MAX_CONTEXT,))
                 visibility["save"](db,met)
+                visibility["save"](db,askers,"visibility_names")
                 db.execute("DELETE FROM alert_names WHERE alert IN (SELECT alert FROM alert_names ORDER BY alert DESC LIMIT -1 OFFSET ?)",(MAX_NAMES,))
                 db.execute("INSERT OR REPLACE INTO offsets VALUES (?,?,?,?)",(*key,pos,anchor(pos)))
                 # One transaction per batch keeps progress if the process is stopped.

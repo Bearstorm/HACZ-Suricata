@@ -333,13 +333,18 @@ def merge(previous, found, known, network, now, maker_of=vendors, hosts=None):
             "fresh": [mac for mac in fresh if mac in devices]}
 
 
+STRANGER_PAUSE = 300  # seconds between scans caused by strangers
+
+
 class Scanner:
-    def __init__(self, records, network=home_network, probe=sweep, table=neighbours, makers=vendors, clock=time.time, announce=None, link=None, hosts=None, shown=None, dismiss=None):
+    def __init__(self, records, network=home_network, probe=sweep, table=neighbours, makers=vendors, clock=time.time, announce=None, link=None, hosts=None, shown=None, dismiss=None, heard=None):
         self.records, self.network, self.probe, self.table = records, network, probe, table
         self.makers, self.clock = makers, clock
         self.announce, self.link, self.tried = announce, link, 0
         # hosts: names devices use in the network; shown: is our notification still there; dismiss: take it away.
         self.hosts, self.shown, self.dismiss = hosts, shown, dismiss
+        # heard: devices that introduced themselves lately, {address: hardware address}.
+        self.heard, self.called, self.asked_about = heard, 0, {}
         self.board = threading.Lock()
         self.lock = threading.Lock()
         self.last, self.thread = "", None
@@ -375,6 +380,22 @@ class Scanner:
         self.tried = now
         return self.start(root) == "started"
 
+    def notice_strangers(self, root):
+        """Scan at once when a device nobody has seen before introduces itself. Needs automatic scanning to be on."""
+        now = int(self.clock())
+        if not self.heard or not schedule(root) or 0 <= now - self.called < STRANGER_PAUSE:
+            return False
+        data = load(root)
+        if not data.get("scanned"):
+            return False
+        self.asked_about = {m: at for m, at in self.asked_about.items() if 0 <= now - at < 3600}
+        strangers = set(self.heard().values()) - set(data["devices"]) - set(self.asked_about)
+        if not strangers or self.start(root) != "started":
+            return False
+        self.called = now
+        self.asked_about.update(dict.fromkeys(strangers, now))
+        return True
+
     def scan(self, root):
         """Returns "ok", "busy" or "failed"; the previous list survives a failure."""
         if not self.lock.acquire(blocking=False):
@@ -391,6 +412,9 @@ class Scanner:
             network = self.network()
             self.probe(network["network"])
             found = self.table(network["interface"], network["network"])
+            for ip, mac in (self.heard() if self.heard else {}).items():  # may sleep again before it is asked
+                if mac not in found.values() and ipaddress.ip_address(ip) in ipaddress.ip_network(network["network"]):
+                    found.setdefault(ip, mac)
             if network.get("mac"):
                 found[network["address"]] = network["mac"]
             try:

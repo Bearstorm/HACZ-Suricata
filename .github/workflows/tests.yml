@@ -74,6 +74,8 @@ jobs:
         run: python3 addresses-v020-test.py
       - name: Visibility and first steps
         run: python3 visibility-v022-test.py
+      - name: Listener tests
+        run: python3 listener-v023-test.py
       - name: IPS page language tests
         run: python3 localize-v020-test.py
       - name: Capture metrics tests

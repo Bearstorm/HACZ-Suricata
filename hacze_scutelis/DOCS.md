@@ -1,4 +1,4 @@
-# HACZE SCUTELIS 0.22.0
+# HACZE SCUTELIS 0.23.0
 
 ## Začíname
 
